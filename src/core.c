@@ -18875,7 +18875,7 @@ static int smallclueCurlCommand(int argc, char **argv) {
     memset(&reqOpts, 0, sizeof(reqOpts));
     reqOpts.noFollow = true;
     reqOpts.curlStatus = true;
-    reqOpts.userAgent = "curl/8.17.0";
+    reqOpts.userAgent = "curl/8.24.0";
     int status = 0;
 
 #define CURL_FAIL(code) do { status = (code); goto done; } while (0)
@@ -18956,7 +18956,7 @@ static int smallclueCurlCommand(int argc, char **argv) {
                 fprintf(stdout, "usage: curl [options] url...\n");
                 goto done;
             } else if (!strcmp(name, "version")) {
-                printf("curl 8.17.0 (smallclue; NSURLSession)\nProtocols: http https\n");
+                printf("curl 8.24.0 (smallclue; NSURLSession)\nProtocols: http https\n");
                 goto done;
             } else {
                 fprintf(stderr, "curl: option --%s: is unknown\n", name);
