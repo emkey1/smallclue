@@ -353,7 +353,7 @@ static void odStrings(Od *od, intmax_t addr) {
         addr++;
         if (isprint(c) && c < 127) {
             if (len == 0) start = addr - 1;
-            if (len + 2 > cap) s = (char *)realloc(s, cap *= 2);
+            if (len + 2 > cap) s = (char *)gnuGrow(s, cap *= 2);
             s[len++] = (char)c;
             continue;
         }

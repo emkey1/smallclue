@@ -630,7 +630,7 @@ static void tarAddDirEntries(Tar *t, const char *fsPath, const char *archName) {
     size_t n = 0;
     while ((e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
-        names = (char **)realloc(names, (n + 1) * sizeof(char *));
+        names = (char **)gnuGrow(names, (n + 1) * sizeof(char *));
         names[n++] = strdup(e->d_name);
     }
     closedir(d);
@@ -689,7 +689,7 @@ static void tarAdd(Tar *t, const char *fsPath, const char *archName, bool top) {
                 }
                 return;
             }
-        t->links = (struct TarLinkSeen *)realloc(t->links, (t->nlinks + 1) * sizeof(*t->links));
+        t->links = (struct TarLinkSeen *)gnuGrow(t->links, (t->nlinks + 1) * sizeof(*t->links));
         t->links[t->nlinks].dev = st.st_dev;
         t->links[t->nlinks].ino = st.st_ino;
         t->links[t->nlinks].name = strdup(name);
@@ -1055,7 +1055,7 @@ static bool tarExtractOne(Tar *t, const TarEntry *e, const char *path) {
                 return true;
             }
         }
-        t->delayed = (struct TarDelayed *)realloc(t->delayed, (t->ndelayed + 1) * sizeof(*t->delayed));
+        t->delayed = (struct TarDelayed *)gnuGrow(t->delayed, (t->ndelayed + 1) * sizeof(*t->delayed));
         struct TarDelayed *dd = &t->delayed[t->ndelayed++];
         dd->path = strdup(path);
         dd->mode = tarModeFor(t, e->mode);
@@ -1299,8 +1299,8 @@ static int tarAppend(Tar *t, TarItem *items, size_t nitems) {
             return 2;
         }
         if (t->op == 'u') {
-            seenNames = (char **)realloc(seenNames, (nseen + 1) * sizeof(char *));
-            seenTimes = (time_t *)realloc(seenTimes, (nseen + 1) * sizeof(time_t));
+            seenNames = (char **)gnuGrow(seenNames, (nseen + 1) * sizeof(char *));
+            seenTimes = (time_t *)gnuGrow(seenTimes, (nseen + 1) * sizeof(time_t));
             seenNames[nseen] = strdup(e.name);
             seenTimes[nseen++] = e.mtime.tv_sec;
         }
@@ -1464,7 +1464,7 @@ static int tarCompressFor(const char *name) {
 }
 
 static void tarAddItem(TarItem **items, size_t *n, bool chdir, const char *v) {
-    *items = (TarItem *)realloc(*items, (*n + 1) * sizeof(TarItem));
+    *items = (TarItem *)gnuGrow(*items, (*n + 1) * sizeof(TarItem));
     (*items)[*n].chdir = chdir;
     (*items)[*n].value = strdup(v);
     (*n)++;
@@ -1587,7 +1587,7 @@ int smallclueTarCommand(int argc, char **argv) {
             break;
         }
         case TO_EXCLUDE:
-            t.excludes = (char **)realloc(t.excludes, (t.nexcludes + 1) * sizeof(char *));
+            t.excludes = (char **)gnuGrow(t.excludes, (t.nexcludes + 1) * sizeof(char *));
             t.excludes[t.nexcludes++] = strdup(g.arg);
             break;
         case 'X': {
@@ -1601,7 +1601,7 @@ int smallclueTarCommand(int argc, char **argv) {
                 size_t n = strlen(line);
                 if (n && line[n - 1] == '\n') line[--n] = '\0';
                 if (!n) continue;
-                t.excludes = (char **)realloc(t.excludes, (t.nexcludes + 1) * sizeof(char *));
+                t.excludes = (char **)gnuGrow(t.excludes, (t.nexcludes + 1) * sizeof(char *));
                 t.excludes[t.nexcludes++] = strdup(line);
             }
             fclose(f);
@@ -1724,7 +1724,7 @@ int smallclueTarCommand(int argc, char **argv) {
                 base = nb;
                 continue;
             }
-            names = (TarName *)realloc(names, (nnames + 1) * sizeof(TarName));
+            names = (TarName *)gnuGrow(names, (nnames + 1) * sizeof(TarName));
             char *pat = strdup(items[i].value);
             size_t pl = strlen(pat);
             while (pl > 1 && pat[pl - 1] == '/') pat[--pl] = '\0';

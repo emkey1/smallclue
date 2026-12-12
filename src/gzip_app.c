@@ -357,8 +357,8 @@ static char *gzStrip(const Gz *g, const char *name) {
         if (bl > sl && !strcmp(name + n - sl, gzKnownSuffixes[i])) return strndup(name, n - sl);
     }
     if (bl > 4 && (!strcmp(name + n - 4, ".tgz") || !strcmp(name + n - 4, ".taz"))) {
-        char *r = strndup(name, n - 3);
-        r = (char *)realloc(r, n + 2);
+        char *r = (char *)gnuGrow(NULL, n + 2);
+        memcpy(r, name, n - 3);
         strcpy(r + n - 3, "tar");
         return r;
     }

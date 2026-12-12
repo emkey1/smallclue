@@ -204,7 +204,7 @@ typedef struct {
 static void envSplitPush(EnvSplit *s) {
     if (s->n + 1 >= s->cap) {
         s->cap = s->cap ? s->cap * 2 : 8;
-        s->v = (char **)realloc(s->v, (size_t)s->cap * sizeof(char *));
+        s->v = (char **)gnuGrow(s->v, (size_t)s->cap * sizeof(char *));
     }
     s->cur = (char *)calloc(1, 16);
     s->curCap = 16;
@@ -216,7 +216,7 @@ static void envSplitPush(EnvSplit *s) {
 static void envSplitByte(EnvSplit *s, char c) {
     if (s->len + 2 > s->curCap) {
         s->curCap *= 2;
-        s->cur = (char *)realloc(s->cur, s->curCap);
+        s->cur = (char *)gnuGrow(s->cur, s->curCap);
         s->v[s->n - 1] = s->cur;
     }
     s->cur[s->len++] = c;
@@ -369,7 +369,7 @@ int smallclueEnvCommand(int argc, char **argv) {
         case 'u':
             if (nunsets == unsetCap) {
                 unsetCap *= 2;
-                unsets = (const char **)realloc(unsets, (size_t)unsetCap * sizeof(char *));
+                unsets = (const char **)gnuGrow(unsets, (size_t)unsetCap * sizeof(char *));
             }
             unsets[nunsets++] = g.arg;
             break;

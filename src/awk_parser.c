@@ -18,6 +18,7 @@
  */
 
 #include "awk_parser.h"
+#include "awk_mem.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -177,7 +178,7 @@ static AwkNode *parseLvalueForGetline(AwkParser *p) {
             AwkNode **subs = NULL;
             for (;;) {
                 AwkNode *idx = parseExpr(p);
-                subs = (AwkNode **)realloc(subs, sizeof(AwkNode *) * (size_t)(cnt + 1));
+                subs = (AwkNode **)awkGrow(subs, sizeof(AwkNode *) * (size_t)(cnt + 1));
                 subs[cnt++] = idx;
                 if (!awkAccept(p, AWK_TOK_COMMA)) break;
             }
@@ -256,7 +257,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
                 while (awkAccept(p, AWK_TOK_COMMA)) {
                     awkSkipOptNewlines(p);
                     AwkNode *e = parseExpr(p);
-                    items = (AwkNode **)realloc(items, sizeof(AwkNode *) * (size_t)(cnt + 1));
+                    items = (AwkNode **)awkGrow(items, sizeof(AwkNode *) * (size_t)(cnt + 1));
                     items[cnt++] = e;
                 }
                 awkExpect(p, AWK_TOK_RPAREN, "')'");
@@ -291,7 +292,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
                     AwkNode **args = NULL;
                     for (;;) {
                         AwkNode *a = parseExpr(p);
-                        args = (AwkNode **)realloc(args, sizeof(AwkNode *) * (size_t)(cnt + 1));
+                        args = (AwkNode **)awkGrow(args, sizeof(AwkNode *) * (size_t)(cnt + 1));
                         args[cnt++] = a;
                         awkSkipOptNewlines(p);
                         if (!awkAccept(p, AWK_TOK_COMMA)) break;
@@ -312,7 +313,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
             n = awkNewNode(AWK_E_CALL);
             n->str = name;
             n->isBuiltin = false;
-            p->calls = (char **)realloc(p->calls, sizeof(char *) * (size_t)(p->callCount + 1));
+            p->calls = (char **)awkGrow(p->calls, sizeof(char *) * (size_t)(p->callCount + 1));
             p->calls[p->callCount++] = name;
             awkExpect(p, AWK_TOK_LPAREN, "'('");
             bool savedCtx = p->printCtx;
@@ -323,7 +324,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
                 AwkNode **args = NULL;
                 for (;;) {
                     AwkNode *a = parseExpr(p);
-                    args = (AwkNode **)realloc(args, sizeof(AwkNode *) * (size_t)(cnt + 1));
+                    args = (AwkNode **)awkGrow(args, sizeof(AwkNode *) * (size_t)(cnt + 1));
                     args[cnt++] = a;
                     awkSkipOptNewlines(p);
                     if (!awkAccept(p, AWK_TOK_COMMA)) break;
@@ -346,7 +347,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
                 AwkNode **subs = NULL;
                 for (;;) {
                     AwkNode *idx = parseExpr(p);
-                    subs = (AwkNode **)realloc(subs, sizeof(AwkNode *) * (size_t)(cnt + 1));
+                    subs = (AwkNode **)awkGrow(subs, sizeof(AwkNode *) * (size_t)(cnt + 1));
                     subs[cnt++] = idx;
                     if (!awkAccept(p, AWK_TOK_COMMA)) break;
                 }
@@ -629,7 +630,7 @@ static AwkNode **parseExprListPrintCtx(AwkParser *p, int *count) {
         !awkCheck(p, AWK_TOK_EOF)) {
         for (;;) {
             AwkNode *e = parseTernary(p);
-            items = (AwkNode **)realloc(items, sizeof(AwkNode *) * (size_t)(cnt + 1));
+            items = (AwkNode **)awkGrow(items, sizeof(AwkNode *) * (size_t)(cnt + 1));
             items[cnt++] = e;
             if (!awkAccept(p, AWK_TOK_COMMA)) break;
             awkSkipOptNewlines(p);
@@ -696,7 +697,7 @@ static AwkNode *parseSimpleStatement(AwkParser *p) {
             AwkNode **subs = NULL;
             for (;;) {
                 AwkNode *idx = parseExpr(p);
-                subs = (AwkNode **)realloc(subs, sizeof(AwkNode *) * (size_t)(cnt + 1));
+                subs = (AwkNode **)awkGrow(subs, sizeof(AwkNode *) * (size_t)(cnt + 1));
                 subs[cnt++] = idx;
                 if (!awkAccept(p, AWK_TOK_COMMA)) break;
             }
@@ -846,7 +847,7 @@ static AwkNode **parseStatementListUntil(AwkParser *p, int *count, AwkTokType st
     awkSkipTerms(p);
     while (!awkCheck(p, stopTok) && !awkCheck(p, AWK_TOK_EOF) && !p->error) {
         AwkNode *s = parseStatement(p);
-        stmts = (AwkNode **)realloc(stmts, sizeof(AwkNode *) * (size_t)(cnt + 1));
+        stmts = (AwkNode **)awkGrow(stmts, sizeof(AwkNode *) * (size_t)(cnt + 1));
         stmts[cnt++] = s;
         awkSkipTerms(p);
     }
@@ -888,7 +889,7 @@ static AwkNode *parseFunctionDef(AwkParser *p) {
     if (!awkCheck(p, AWK_TOK_RPAREN)) {
         for (;;) {
             if (!awkCheck(p, AWK_TOK_NAME)) { awkSyntaxError(p, "expected parameter name"); break; }
-            params = (char **)realloc(params, sizeof(char *) * (size_t)(pcount + 1));
+            params = (char **)awkGrow(params, sizeof(char *) * (size_t)(pcount + 1));
             params[pcount++] = strdup(p->cur.text);
             awkParserAdvance(p);
             if (!awkAccept(p, AWK_TOK_COMMA)) break;
@@ -948,7 +949,7 @@ AwkProgram *awkParseProgram(const char *text, const char *srcName) {
                 item->c = parseBlock(&parser);
             }
         }
-        prog->items = (AwkNode **)realloc(prog->items, sizeof(AwkNode *) * (size_t)(prog->itemCount + 1));
+        prog->items = (AwkNode **)awkGrow(prog->items, sizeof(AwkNode *) * (size_t)(prog->itemCount + 1));
         prog->items[prog->itemCount++] = item;
         awkSkipTerms(&parser);
     }

@@ -423,7 +423,7 @@ int smallclueSplitCommand(int argc, char **argv) {
                     size_t take = nl ? (size_t)(nl - (buf + p)) + 1 : r - p;
                     if (holdLen + take > holdCap) {
                         holdCap = (holdLen + take) * 2;
-                        hold = (char *)realloc(hold, holdCap);
+                        hold = (char *)gnuGrow(hold, holdCap);
                     }
                     memcpy(hold + holdLen, buf + p, take);
                     holdLen += take;

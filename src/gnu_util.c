@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include <limits.h>
 #include <regex.h>
+#include <setjmp.h>
 #include <signal.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -105,6 +106,39 @@ const char *gnuQuoteLocaleAs(bool utf8, const char *s, char *buf, size_t size) {
 #undef GNU_QPUT
     buf[o < size ? o : size - 1] = '\0';
     return buf;
+}
+
+static _Thread_local sigjmp_buf *gnuGuardEnv = NULL;
+static _Thread_local const char *gnuGuardName = NULL;
+
+void *gnuGrow(void *ptr, size_t size) {
+    void *grown = realloc(ptr, size ? size : 1);
+    if (grown) {
+        return grown;
+    }
+    fflush(stdout);
+    fprintf(stderr, "%s: out of memory\n", gnuGuardName ? gnuGuardName : "smallclue");
+    if (gnuGuardEnv) {
+        siglongjmp(*gnuGuardEnv, 1);
+    }
+    exit(1);
+}
+
+int gnuRunGuarded(const char *name, int (*entry)(int, char **), int argc, char **argv) {
+    sigjmp_buf env;
+    sigjmp_buf *outerEnv = gnuGuardEnv;
+    const char *outerName = gnuGuardName;
+    int status;
+    if (sigsetjmp(env, 0) == 0) {
+        gnuGuardEnv = &env;
+        gnuGuardName = name;
+        status = entry(argc, argv);
+    } else {
+        status = 1;
+    }
+    gnuGuardEnv = outerEnv;
+    gnuGuardName = outerName;
+    return status;
 }
 
 void gnuWriteError(const char *prog, int err) {

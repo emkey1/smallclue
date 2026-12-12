@@ -1818,6 +1818,23 @@ static ssize_t smallclueRecvAll(int fd, void *buf, size_t len) {
     return (ssize_t)got;
 }
 
+/* Adds a copy of text to the answers. False when there is no memory for it, and the answers
+ * already held stay as they were. */
+static bool smallclueDnsAddAnswer(char ***answers, int *count, const char *text) {
+    char *copy = strdup(text);
+    if (!copy) {
+        return false;
+    }
+    char **grown = (char **)realloc(*answers, sizeof(char *) * (size_t)(*count + 1));
+    if (!grown) {
+        free(copy);
+        return false;
+    }
+    grown[(*count)++] = copy;
+    *answers = grown;
+    return true;
+}
+
 static int smallclueDnsQueryServer(const char *server, const char *qname, int qtype,
                                     char ***outAnswers, int *outCount, int *outRcode) {
     struct addrinfo hints;
@@ -1978,26 +1995,22 @@ static int smallclueDnsQueryServer(const char *server, const char *qname, int qt
         if (rtype == qtype && qtype == SMALLCLUE_DNS_TYPE_A && rdlength == 4) {
             char addrStr[INET_ADDRSTRLEN];
             inet_ntop(AF_INET, reply + rdataPos, addrStr, sizeof(addrStr));
-            answers = (char **)realloc(answers, sizeof(char *) * (size_t)(count + 1));
-            answers[count++] = strdup(addrStr);
+            if (!smallclueDnsAddAnswer(&answers, &count, addrStr)) break;
         } else if (rtype == qtype && qtype == SMALLCLUE_DNS_TYPE_AAAA && rdlength == 16) {
             char addrStr[INET6_ADDRSTRLEN];
             inet_ntop(AF_INET6, reply + rdataPos, addrStr, sizeof(addrStr));
-            answers = (char **)realloc(answers, sizeof(char *) * (size_t)(count + 1));
-            answers[count++] = strdup(addrStr);
+            if (!smallclueDnsAddAnswer(&answers, &count, addrStr)) break;
         } else if (rtype == qtype && qtype == SMALLCLUE_DNS_TYPE_PTR) {
             char ptrName[256];
             size_t ptrAfter;
             if (smallclueDnsDecodeName(reply, (size_t)n, rdataPos, ptrName, sizeof(ptrName), &ptrAfter)) {
-                answers = (char **)realloc(answers, sizeof(char *) * (size_t)(count + 1));
-                answers[count++] = strdup(ptrName);
+                if (!smallclueDnsAddAnswer(&answers, &count, ptrName)) break;
             }
         } else if (rtype == qtype && qtype == SMALLCLUE_DNS_TYPE_NS) {
             char nsName[256];
             size_t nsAfter;
             if (smallclueDnsDecodeName(reply, (size_t)n, rdataPos, nsName, sizeof(nsName), &nsAfter)) {
-                answers = (char **)realloc(answers, sizeof(char *) * (size_t)(count + 1));
-                answers[count++] = strdup(nsName);
+                if (!smallclueDnsAddAnswer(&answers, &count, nsName)) break;
             }
         } else if (rtype == qtype && qtype == SMALLCLUE_DNS_TYPE_MX && rdlength >= 2) {
             unsigned preference = (unsigned)((reply[rdataPos] << 8) | reply[rdataPos + 1]);
@@ -2006,8 +2019,7 @@ static int smallclueDnsQueryServer(const char *server, const char *qname, int qt
             if (smallclueDnsDecodeName(reply, (size_t)n, rdataPos + 2, mxName, sizeof(mxName), &mxAfter)) {
                 char formatted[300];
                 snprintf(formatted, sizeof(formatted), "%u %s", preference, mxName);
-                answers = (char **)realloc(answers, sizeof(char *) * (size_t)(count + 1));
-                answers[count++] = strdup(formatted);
+                if (!smallclueDnsAddAnswer(&answers, &count, formatted)) break;
             }
         } else if (rtype == qtype && qtype == SMALLCLUE_DNS_TYPE_TXT && rdlength > 0) {
             char text[512];
@@ -2024,8 +2036,7 @@ static int smallclueDnsQueryServer(const char *server, const char *qname, int qt
             text[textLen] = '\0';
             char formatted[520];
             snprintf(formatted, sizeof(formatted), "\"%s\"", text);
-            answers = (char **)realloc(answers, sizeof(char *) * (size_t)(count + 1));
-            answers[count++] = strdup(formatted);
+            if (!smallclueDnsAddAnswer(&answers, &count, formatted)) break;
         } else if (rtype == qtype && qtype == SMALLCLUE_DNS_TYPE_SRV && rdlength >= 6) {
             unsigned priority = (unsigned)((reply[rdataPos] << 8) | reply[rdataPos + 1]);
             unsigned weight = (unsigned)((reply[rdataPos + 2] << 8) | reply[rdataPos + 3]);
@@ -2035,8 +2046,7 @@ static int smallclueDnsQueryServer(const char *server, const char *qname, int qt
             if (smallclueDnsDecodeName(reply, (size_t)n, rdataPos + 6, srvName, sizeof(srvName), &srvAfter)) {
                 char formatted[300];
                 snprintf(formatted, sizeof(formatted), "%u %u %u %s", priority, weight, port, srvName);
-                answers = (char **)realloc(answers, sizeof(char *) * (size_t)(count + 1));
-                answers[count++] = strdup(formatted);
+                if (!smallclueDnsAddAnswer(&answers, &count, formatted)) break;
             }
         }
         /* CNAME and any other record type in the answer section is
@@ -24179,7 +24189,7 @@ int smallclueDispatchApplet(const SmallclueApplet *applet, int argc, char **argv
     static _Thread_local int dispatchDepth = 0;
     smallclueAppStdinReset(dispatchDepth > 0);
     dispatchDepth++;
-    int appletStatus = applet->entry(argc, argv);
+    int appletStatus = gnuRunGuarded(applet->name, applet->entry, argc, argv);
     dispatchDepth--;
     shellRuntimeIdsMayHaveChanged();
     int finishedStatus = smallclueFinishOutput(applet, appletStatus);
@@ -24189,7 +24199,7 @@ int smallclueDispatchApplet(const SmallclueApplet *applet, int argc, char **argv
     int dyingSignal = vprocCurrentDyingSignal();
     return dyingSignal > 0 ? 128 + dyingSignal : finishedStatus;
 #else
-    int appletStatus = applet->entry(argc, argv);
+    int appletStatus = gnuRunGuarded(applet->name, applet->entry, argc, argv);
 #endif
     shellRuntimeIdsMayHaveChanged();
     return smallclueFinishOutput(applet, appletStatus);

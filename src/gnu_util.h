@@ -42,6 +42,12 @@ static inline const char *gnuQuoteLocale(const char *s, char *buf, size_t size) 
 #include <signal.h>
 void gnuWriteError(const char *prog, int err);
 
+/* Memory a command cannot go on without. Never returns NULL: when the allocation fails the
+ * command says "<name>: out of memory" and ends with status 1, from wherever it was. */
+void *gnuGrow(void *ptr, size_t size);
+/* Runs entry(argc, argv) as the command called name, which gnuGrow ends. */
+int gnuRunGuarded(const char *name, int (*entry)(int, char **), int argc, char **argv);
+
 /* GNU's yesno(): one line from stdin, yes when it starts with y or Y. */
 bool gnuYes(void);
 

@@ -1340,9 +1340,18 @@ static int runSimpleCommand(ShInterp *interp, const ShellCommand *command) {
                     status = 1;
                     goto cleanup;
                 }
-                assign_names = (char **)realloc(assign_names, (assign_count + 1) * sizeof(char *));
-                assign_values = (char **)realloc(assign_values, (assign_count + 1) * sizeof(char *));
-                assign_display = (char **)realloc(assign_display, (assign_count + 1) * sizeof(char *));
+                char **grown_names = (char **)realloc(assign_names, (assign_count + 1) * sizeof(char *));
+                if (grown_names) assign_names = grown_names;
+                char **grown_values = (char **)realloc(assign_values, (assign_count + 1) * sizeof(char *));
+                if (grown_values) assign_values = grown_values;
+                char **grown_display = (char **)realloc(assign_display, (assign_count + 1) * sizeof(char *));
+                if (grown_display) assign_display = grown_display;
+                if (!grown_names || !grown_values || !grown_display) {
+                    free(name);
+                    free(value);
+                    status = 1;
+                    goto cleanup;
+                }
                 assign_names[assign_count] = name;
                 assign_values[assign_count] = value;
                 size_t dlen = strlen(name) + 1 + strlen(value) + 1;

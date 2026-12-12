@@ -336,7 +336,7 @@ int smallclueDuCommand(int argc, char **argv) {
         case 'P': d.deref = d.derefArgs = false; break;
         case 'S': d.separate = true; break;
         case 2:
-            d.excludes = (char **)realloc(d.excludes, (d.nexcludes + 1) * sizeof(char *));
+            d.excludes = (char **)gnuGrow(d.excludes, (d.nexcludes + 1) * sizeof(char *));
             d.excludes[d.nexcludes++] = strdup(g.arg);
             break;
         case 'X': {
@@ -350,7 +350,7 @@ int smallclueDuCommand(int argc, char **argv) {
                 size_t n = strlen(line);
                 if (n && line[n - 1] == '\n') line[--n] = '\0';
                 if (!n) continue;
-                d.excludes = (char **)realloc(d.excludes, (d.nexcludes + 1) * sizeof(char *));
+                d.excludes = (char **)gnuGrow(d.excludes, (d.nexcludes + 1) * sizeof(char *));
                 d.excludes[d.nexcludes++] = strdup(line);
             }
             fclose(f);
@@ -440,7 +440,7 @@ int smallclueDuCommand(int argc, char **argv) {
         ssize_t n;
         while ((n = getdelim(&line, &cap, '\0', f)) > 0) {
             if (line[n - 1] == '\0') n--;
-            names = (char **)realloc(names, (nnames + 1) * sizeof(char *));
+            names = (char **)gnuGrow(names, (nnames + 1) * sizeof(char *));
             names[nnames++] = strndup(line, (size_t)n);
         }
         free(line);
@@ -451,7 +451,7 @@ int smallclueDuCommand(int argc, char **argv) {
         names[nnames++] = strdup(".");
     } else {
         for (int i = 0; i < g.nops; i++) {
-            names = (char **)realloc(names, (nnames + 1) * sizeof(char *));
+            names = (char **)gnuGrow(names, (nnames + 1) * sizeof(char *));
             names[nnames++] = strdup(g.ops[i]);
         }
         d.hashAll = g.nops > 1;

@@ -6,6 +6,7 @@
 
 #include "awk_interp.h"
 #include "awk_value.h"
+#include "awk_mem.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -215,7 +216,7 @@ static AwkVar *awkGetOrCreateGlobal(const char *name) {
     if (v) return v;
     if (gInterp.globalCount == gInterp.globalCap) {
         gInterp.globalCap = gInterp.globalCap ? gInterp.globalCap * 2 : 32;
-        gInterp.globals = (AwkVar *)realloc(gInterp.globals, sizeof(AwkVar) * (size_t)gInterp.globalCap);
+        gInterp.globals = (AwkVar *)awkGrow(gInterp.globals, sizeof(AwkVar) * (size_t)gInterp.globalCap);
     }
     AwkVar *nv = &gInterp.globals[gInterp.globalCount++];
     nv->name = strdup(name);
@@ -357,7 +358,7 @@ static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFiel
             const char *start = p;
             while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
             size_t len = (size_t)(p - start);
-            if (cnt == cap) { cap *= 2; fields = (char **)realloc(fields, sizeof(char *) * (size_t)cap); }
+            if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
             fields[cnt] = (char *)malloc(len + 1);
             memcpy(fields[cnt], start, len);
             fields[cnt][len] = '\0';
@@ -370,7 +371,7 @@ static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFiel
         for (;;) {
             if (*p == sep || *p == '\0') {
                 size_t len = (size_t)(p - start);
-                if (cnt == cap) { cap *= 2; fields = (char **)realloc(fields, sizeof(char *) * (size_t)cap); }
+                if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
                 fields[cnt] = (char *)malloc(len + 1);
                 memcpy(fields[cnt], start, len);
                 fields[cnt][len] = '\0';
@@ -385,7 +386,7 @@ static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFiel
     } else if (fs[0] == '\0') {
         /* empty FS: split into individual characters */
         for (const char *p = line; *p; ++p) {
-            if (cnt == cap) { cap *= 2; fields = (char **)realloc(fields, sizeof(char *) * (size_t)cap); }
+            if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
             fields[cnt] = (char *)malloc(2);
             fields[cnt][0] = *p;
             fields[cnt][1] = '\0';
@@ -402,14 +403,14 @@ static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFiel
             while (*p) {
                 if (regexec(&re, p, 1, &m, 0) == 0 && m.rm_so != m.rm_eo) {
                     size_t len = (size_t)m.rm_so;
-                    if (cnt == cap) { cap *= 2; fields = (char **)realloc(fields, sizeof(char *) * (size_t)cap); }
+                    if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
                     fields[cnt] = (char *)malloc(len + 1);
                     memcpy(fields[cnt], p, len);
                     fields[cnt][len] = '\0';
                     cnt++;
                     p += m.rm_eo;
                 } else {
-                    if (cnt == cap) { cap *= 2; fields = (char **)realloc(fields, sizeof(char *) * (size_t)cap); }
+                    if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
                     fields[cnt] = strdup(p);
                     cnt++;
                     break;
@@ -439,7 +440,7 @@ static void awkResplitFields(void) {
             char **sub = NULL; int subCnt = 0;
             awkSplitLineWithFS(line, fs, &sub, &subCnt);
             for (int i = 0; i < subCnt; ++i) {
-                fields = (char **)realloc(fields, sizeof(char *) * (size_t)(cnt + 1));
+                fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)(cnt + 1));
                 fields[cnt++] = sub[i];
             }
             free(sub);
@@ -461,12 +462,18 @@ static void awkRebuildRecord(void) {
     size_t ofsLen = strlen(ofs);
     for (int i = 0; i < gInterp.nfields; ++i) total += strlen(gInterp.fields[i]);
     if (gInterp.nfields > 1) total += ofsLen * (size_t)(gInterp.nfields - 1);
-    char *rec = (char *)malloc(total + 1);
-    rec[0] = '\0';
+    char *rec = (char *)awkAlloc(total + 1);
+    char *at = rec;
     for (int i = 0; i < gInterp.nfields; ++i) {
-        if (i > 0) strcat(rec, ofs);
-        strcat(rec, gInterp.fields[i]);
+        if (i > 0) {
+            memcpy(at, ofs, ofsLen);
+            at += ofsLen;
+        }
+        size_t fieldLen = strlen(gInterp.fields[i]);
+        memcpy(at, gInterp.fields[i], fieldLen);
+        at += fieldLen;
     }
+    *at = '\0';
     free(gInterp.record);
     gInterp.record = rec;
 }
@@ -492,7 +499,7 @@ static void awkSetField(int idx, const char *val) {
     if (idx < 0) return;
     if (idx > gInterp.nfields) {
         int oldCount = gInterp.nfields;
-        gInterp.fields = (char **)realloc(gInterp.fields, sizeof(char *) * (size_t)idx);
+        gInterp.fields = (char **)awkGrow(gInterp.fields, sizeof(char *) * (size_t)idx);
         for (int i = oldCount; i < idx; ++i) gInterp.fields[i] = strdup("");
         gInterp.nfields = idx;
         awkSetScalar("NF", awkValNum(idx));
@@ -508,7 +515,7 @@ static void awkSetNF(int newNF) {
         for (int i = newNF; i < gInterp.nfields; ++i) free(gInterp.fields[i]);
         gInterp.nfields = newNF;
     } else if (newNF > gInterp.nfields) {
-        gInterp.fields = (char **)realloc(gInterp.fields, sizeof(char *) * (size_t)newNF);
+        gInterp.fields = (char **)awkGrow(gInterp.fields, sizeof(char *) * (size_t)newNF);
         for (int i = gInterp.nfields; i < newNF; ++i) gInterp.fields[i] = strdup("");
         gInterp.nfields = newNF;
     }
@@ -652,7 +659,7 @@ static char *awkSprintfImpl(const char *fmt, AwkNode **args, int argCount, int s
     out[0] = '\0';
     int argi = startArg;
 
-    #define ENSURE(n) do { if (len + (n) + 1 > cap) { while (len + (n) + 1 > cap) cap *= 2; out = (char*)realloc(out, cap); } } while (0)
+    #define ENSURE(n) do { if (len + (n) + 1 > cap) { while (len + (n) + 1 > cap) cap *= 2; out = (char*)awkGrow(out, cap); } } while (0)
     #define APPEND_STR(s) do { size_t sl = strlen(s); ENSURE(sl); memcpy(out+len, s, sl); len += sl; out[len]='\0'; } while(0)
 
     for (const char *p = fmt; *p; ) {
@@ -802,7 +809,7 @@ static int awkDoSub(const char *pattern, const char *repl, const char *target, b
     size_t tlen = strlen(target), cap = tlen * 2 + 64, len = 0;
     char *out = (char *)malloc(cap);
     out[0] = '\0';
-    #define ENSURE2(n) do { if (len + (n) + 1 > cap) { while (len + (n) + 1 > cap) cap *= 2; out = (char*)realloc(out, cap); } } while (0)
+    #define ENSURE2(n) do { if (len + (n) + 1 > cap) { while (len + (n) + 1 > cap) cap *= 2; out = (char*)awkGrow(out, cap); } } while (0)
     #define APPEND_N(s, n) do { ENSURE2(n); memcpy(out+len, s, n); len += (n); out[len]='\0'; } while(0)
     size_t pos = 0;
     long lastEnd = -1;
@@ -1189,7 +1196,7 @@ static AwkValue awkCallUser(AwkNode *call) {
 
     if (gInterp.frameDepth == gInterp.frameCap) {
         gInterp.frameCap = gInterp.frameCap ? gInterp.frameCap * 2 : 16;
-        gInterp.frames = (AwkFrame *)realloc(gInterp.frames, sizeof(AwkFrame) * (size_t)gInterp.frameCap);
+        gInterp.frames = (AwkFrame *)awkGrow(gInterp.frames, sizeof(AwkFrame) * (size_t)gInterp.frameCap);
     }
     gInterp.frames[gInterp.frameDepth++] = fr;
 
@@ -1764,7 +1771,7 @@ static bool awkReadRecordFromFile(FILE *fp, char **outLine) {
                     }
                     break;
                 }
-                if (len + 1 >= cap) { cap = cap ? cap * 2 : 256; buf = (char *)realloc(buf, cap); }
+                if (len + 1 >= cap) { cap = cap ? cap * 2 : 256; buf = (char *)awkGrow(buf, cap); }
                 buf[len++] = '\n';
                 buf[len] = '\0';
                 any = true;
@@ -1774,7 +1781,7 @@ static bool awkReadRecordFromFile(FILE *fp, char **outLine) {
                 /* single newline followed by real content: keep as-is */
             }
             blankRun = 0;
-            if (len + 1 >= cap) { cap = cap ? cap * 2 : 256; buf = (char *)realloc(buf, cap); }
+            if (len + 1 >= cap) { cap = cap ? cap * 2 : 256; buf = (char *)awkGrow(buf, cap); }
             buf[len++] = (char)c;
             buf[len] = '\0';
             any = true;
@@ -1793,7 +1800,7 @@ static bool awkReadRecordFromFile(FILE *fp, char **outLine) {
         while ((c = fgetc(fp)) != EOF) {
             any = true;
             if ((char)c == sep) break;
-            if (len + 1 >= cap) { cap = cap ? cap * 2 : 256; buf = (char *)realloc(buf, cap); }
+            if (len + 1 >= cap) { cap = cap ? cap * 2 : 256; buf = (char *)awkGrow(buf, cap); }
             buf[len++] = (char)c;
             buf[len] = '\0';
         }
@@ -1809,7 +1816,7 @@ static bool awkReadRecordFromFile(FILE *fp, char **outLine) {
     bool any = false;
     while ((c = fgetc(fp)) != EOF) {
         any = true;
-        if (len + 1 >= cap) { cap = cap ? cap * 2 : 256; buf = (char *)realloc(buf, cap); }
+        if (len + 1 >= cap) { cap = cap ? cap * 2 : 256; buf = (char *)awkGrow(buf, cap); }
         buf[len++] = (char)c;
         buf[len] = '\0';
         if (haveRe) {
@@ -1819,7 +1826,7 @@ static bool awkReadRecordFromFile(FILE *fp, char **outLine) {
                 for (;;) {
                     int d = fgetc(fp);
                     if (d == EOF) break;
-                    if (len + 1 >= cap) { cap *= 2; buf = (char *)realloc(buf, cap); }
+                    if (len + 1 >= cap) { cap *= 2; buf = (char *)awkGrow(buf, cap); }
                     buf[len++] = (char)d;
                     buf[len] = '\0';
                     regmatch_t m2;

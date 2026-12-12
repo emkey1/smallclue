@@ -14,6 +14,7 @@
 #include "awk_app.h"
 #include "awk_parser.h"
 #include "awk_interp.h"
+#include "awk_mem.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -33,7 +34,7 @@ static char *awkReadWholeFile(const char *path) {
     while ((n = fread(chunk, 1, sizeof(chunk), fp)) > 0) {
         if (len + n + 1 > cap) {
             while (len + n + 1 > cap) cap = cap ? cap * 2 : 16384;
-            buf = (char *)realloc(buf, cap);
+            buf = (char *)awkGrow(buf, cap);
         }
         memcpy(buf + len, chunk, n);
         len += n;
@@ -44,7 +45,14 @@ static char *awkReadWholeFile(const char *path) {
     return buf;
 }
 
-int smallclueAwkCommand(int argc, char **argv) {
+typedef struct {
+    int argc;
+    char **argv;
+} AwkCommandArgs;
+
+static int awkCommandBody(void *arg) {
+    int argc = ((AwkCommandArgs *)arg)->argc;
+    char **argv = ((AwkCommandArgs *)arg)->argv;
     const char *fsOverride = NULL;
     char **assigns = NULL;
     int assignCount = 0;
@@ -65,10 +73,10 @@ int smallclueAwkCommand(int argc, char **argv) {
             fsOverride = arg + 2;
         } else if (strcmp(arg, "-v") == 0) {
             if (argi + 1 >= argc) { fprintf(stderr, "awk: -v requires an argument\n"); return 2; }
-            assigns = (char **)realloc(assigns, sizeof(char *) * (size_t)(assignCount + 1));
+            assigns = (char **)awkGrow(assigns, sizeof(char *) * (size_t)(assignCount + 1));
             assigns[assignCount++] = argv[++argi];
         } else if (strncmp(arg, "-v", 2) == 0 && arg[2] != '\0') {
-            assigns = (char **)realloc(assigns, sizeof(char *) * (size_t)(assignCount + 1));
+            assigns = (char **)awkGrow(assigns, sizeof(char *) * (size_t)(assignCount + 1));
             assigns[assignCount++] = (char *)(arg + 2);
         } else if (strcmp(arg, "-f") == 0 || strcmp(arg, "-E") == 0) {
             if (argi + 1 >= argc) { fprintf(stderr, "awk: -f requires an argument\n"); return 2; }
@@ -78,7 +86,7 @@ int smallclueAwkCommand(int argc, char **argv) {
             if (progText) {
                 size_t oldLen = strlen(progText);
                 size_t addLen = strlen(content);
-                progText = (char *)realloc(progText, oldLen + addLen + 2);
+                progText = (char *)awkGrow(progText, oldLen + addLen + 2);
                 progText[oldLen] = '\n';
                 memcpy(progText + oldLen + 1, content, addLen + 1);
                 free(content);
@@ -101,7 +109,7 @@ int smallclueAwkCommand(int argc, char **argv) {
             if (progText) {
                 size_t oldLen = strlen(progText);
                 size_t addLen = strlen(piece);
-                progText = (char *)realloc(progText, oldLen + addLen + 2);
+                progText = (char *)awkGrow(progText, oldLen + addLen + 2);
                 progText[oldLen] = '\n';
                 memcpy(progText + oldLen + 1, piece, addLen + 1);
             } else {
@@ -131,4 +139,9 @@ int smallclueAwkCommand(int argc, char **argv) {
     int rc = awkRunProgram(prog, argc, argv, argi, assigns, assignCount, fsOverride);
     free(assigns);
     return rc;
+}
+
+int smallclueAwkCommand(int argc, char **argv) {
+    AwkCommandArgs args = {argc, argv};
+    return awkRunGuarded(awkCommandBody, &args);
 }

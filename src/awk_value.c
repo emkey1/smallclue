@@ -12,8 +12,10 @@
  */
 
 #include "awk_value.h"
+#include "awk_mem.h"
 
 #include <ctype.h>
+#include <setjmp.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -209,4 +211,41 @@ int awkCompare(const AwkValue *a, const AwkValue *b, const char *convfmt) {
     free(sa);
     free(sb);
     return (r < 0) ? -1 : (r > 0 ? 1 : 0);
+}
+
+/* ---------------- Allocation that ends awk on failure ---------------- */
+
+static __thread sigjmp_buf *gAwkOomEnv = NULL;
+
+static void awkOutOfMemory(void) {
+    fflush(stdout);
+    fprintf(stderr, "awk: out of memory\n");
+    if (gAwkOomEnv) siglongjmp(*gAwkOomEnv, 1);
+    abort();
+}
+
+void *awkGrow(void *ptr, size_t size) {
+    void *grown = realloc(ptr, size ? size : 1);
+    if (!grown) awkOutOfMemory();
+    return grown;
+}
+
+void *awkAlloc(size_t size) {
+    void *block = malloc(size ? size : 1);
+    if (!block) awkOutOfMemory();
+    return block;
+}
+
+int awkRunGuarded(int (*body)(void *arg), void *arg) {
+    sigjmp_buf env;
+    sigjmp_buf *outer = gAwkOomEnv;
+    int rc;
+    if (sigsetjmp(env, 0) == 0) {
+        gAwkOomEnv = &env;
+        rc = body(arg);
+    } else {
+        rc = 2;
+    }
+    gAwkOomEnv = outer;
+    return rc;
 }
