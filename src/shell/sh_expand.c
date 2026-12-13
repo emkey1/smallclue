@@ -13,6 +13,7 @@
  * glob-active, matching POSIX semantics. */
 
 #include "sh_interp.h"
+#include "../gnu_util.h"
 #include "quote_markers.h"
 
 #include <ctype.h>
@@ -214,7 +215,7 @@ static void expandBracedParam(ExpCtx *ctx, const char *body, size_t body_len,
     if (body[0] == '#' && body_len > 1) {
         const char *name = body + 1;
         size_t name_len = body_len - 1;
-        char *nbuf = strndup(name, name_len);
+        char *nbuf = gnuStrndup(name, name_len);
         const char *val = NULL;
         if (name_len == 1 && strchr("@*", nbuf[0])) {
             snprintf(scratch, sizeof(scratch), "%d", interp->param_count);
@@ -317,7 +318,7 @@ static void expandBracedParam(ExpCtx *ctx, const char *body, size_t body_len,
         }
         /* Build an fnmatch pattern: escape quoted specials. */
         size_t plen = pat_ctx.buf.len;
-        char *pattern = (char *)malloc(plen * 2 + 1);
+        char *pattern = (char *)gnuAlloc(plen * 2 + 1);
         size_t pn = 0;
         for (size_t p = 0; p < plen; ++p) {
             char c = pat_ctx.buf.bytes[p];
@@ -333,7 +334,7 @@ static void expandBracedParam(ExpCtx *ctx, const char *body, size_t body_len,
         expBufFree(&pat_ctx.buf);
 
         size_t slen = strlen(subject);
-        char *tmp = strdup(subject);
+        char *tmp = gnuStrdup(subject);
         const char *result = subject;
         if (op == '#') {
             /* prefix removal */
@@ -427,7 +428,7 @@ static void expandBracedParam(ExpCtx *ctx, const char *body, size_t body_len,
                 }
                 ExpCtx sub = {ctx->interp, {0}, false, false};
                 expandText(&sub, word, word_len, MODE_RAW, false, false);
-                char *assigned = strndup(sub.buf.bytes ? sub.buf.bytes : "", sub.buf.len);
+                char *assigned = gnuStrndup(sub.buf.bytes ? sub.buf.bytes : "", sub.buf.len);
                 /* strip placeholders */
                 size_t w = 0;
                 for (size_t p = 0; p < sub.buf.len; ++p) {
@@ -643,7 +644,7 @@ static size_t expandDollar(ExpCtx *ctx, const char *text, size_t len, size_t i,
                 expBufPush(&ctx->buf, '$', in_dquotes ? CH_QUOTED : 0);
                 return i + 1;
             }
-            char *expr = strndup(text + i + 3, close - (i + 3));
+            char *expr = gnuStrndup(text + i + 3, close - (i + 3));
             long long result = 0;
             if (shArithEval(interp, expr, &result) != 0) {
                 ctx->error = true;
@@ -656,7 +657,7 @@ static size_t expandDollar(ExpCtx *ctx, const char *text, size_t len, size_t i,
         }
         /* $( command ) */
         size_t close = scanDollarParen(text, len, i + 2);
-        char *command = strndup(text + i + 2, close - (i + 2));
+        char *command = gnuStrndup(text + i + 2, close - (i + 2));
         insertCommandOutput(ctx, command, in_dquotes);
         free(command);
         return close < len ? close + 1 : len;
@@ -694,7 +695,7 @@ static size_t expandDollar(ExpCtx *ctx, const char *text, size_t len, size_t i,
         while (j < len && isNameChar((unsigned char)text[j])) {
             j++;
         }
-        char *name = strndup(text + i + 1, j - (i + 1));
+        char *name = gnuStrndup(text + i + 1, j - (i + 1));
         const char *val = shVarGet(interp, name);
         if (val) {
             expBufPushStr(&ctx->buf, val, flags);
@@ -1104,7 +1105,7 @@ int shExpandWord(ShInterp *interp, const ShellWord *word, ShFields *out) {
             int rc = pattern ? glob(pattern, 0, NULL, &gl) : GLOB_NOMATCH;
             if (rc == 0 && gl.gl_pathc > 0) {
                 for (size_t g = 0; g < gl.gl_pathc; ++g) {
-                    shFieldsPush(out, strdup(gl.gl_pathv[g]));
+                    shFieldsPush(out, gnuStrdup(gl.gl_pathv[g]));
                 }
                 globfree(&gl);
                 free(pattern);
@@ -1128,7 +1129,7 @@ int shExpandWord(ShInterp *interp, const ShellWord *word, ShFields *out) {
 
 char *shExpandWordSingle(ShInterp *interp, const ShellWord *word) {
     if (!word || !word->text) {
-        return strdup("");
+        return gnuStrdup("");
     }
     ExpCtx ctx = {interp, {0}, false, false};
     expandText(&ctx, word->text, strlen(word->text), MODE_MARKED, false, true);
@@ -1143,7 +1144,7 @@ char *shExpandWordSingle(ShInterp *interp, const ShellWord *word) {
 
 char *shExpandHereDocument(ShInterp *interp, const char *body) {
     if (!body) {
-        return strdup("");
+        return gnuStrdup("");
     }
     ExpCtx ctx = {interp, {0}, false, false};
     expandText(&ctx, body, strlen(body), MODE_HEREDOC, false, false);
@@ -1158,7 +1159,7 @@ char *shExpandHereDocument(ShInterp *interp, const char *body) {
 
 char *shExpandPattern(ShInterp *interp, const ShellWord *word) {
     if (!word || !word->text) {
-        return strdup("");
+        return gnuStrdup("");
     }
     ExpCtx ctx = {interp, {0}, false, false};
     expandText(&ctx, word->text, strlen(word->text), MODE_MARKED, false, false);

@@ -41,7 +41,7 @@ AwkValue awkValStr(const char *s) {
     AwkValue v;
     v.kind = AWK_V_STR;
     v.num = 0.0;
-    v.str = strdup(s ? s : "");
+    v.str = awkStrdup(s ? s : "");
     return v;
 }
 
@@ -103,7 +103,7 @@ AwkValue awkValStrNum(const char *s) {
         v.kind = AWK_V_STRNUM; /* still tagged strnum-origin, but not numeric-context */
         v.num = 0.0;
     }
-    v.str = strdup(s ? s : "");
+    v.str = awkStrdup(s ? s : "");
     /* Distinguish "numeric-looking strnum" from "non-numeric strnum" by
      * re-checking in awkIsNumericCtx via awkLooksNumeric again (cheap
      * enough, avoids a separate bool field). */
@@ -112,7 +112,7 @@ AwkValue awkValStrNum(const char *s) {
 
 AwkValue awkValCopy(const AwkValue *v) {
     AwkValue r = *v;
-    r.str = v->str ? strdup(v->str) : NULL;
+    r.str = v->str ? awkStrdup(v->str) : NULL;
     return r;
 }
 
@@ -172,8 +172,8 @@ double awkToNum(const AwkValue *v) {
 
 char *awkFormatNum(double d, const char *fmt) {
     char buf[512];
-    if (isnan(d)) { return strdup(signbit(d) ? "-nan" : "+nan"); }   /* as mawk prints them */
-    if (isinf(d)) { return strdup(d < 0 ? "-inf" : "+inf"); }
+    if (isnan(d)) { return awkStrdup(signbit(d) ? "-nan" : "+nan"); }   /* as mawk prints them */
+    if (isinf(d)) { return awkStrdup(d < 0 ? "-inf" : "+inf"); }
     /* Check the magnitude bound FIRST: casting a double outside long
      * long's range (e.g. 1e20) to (long long) is undefined behavior in
      * C, caught by UBSan when this was `d == (double)(long long)d &&
@@ -181,21 +181,21 @@ char *awkFormatNum(double d, const char *fmt) {
      * the unsafe cast before the guard ever ran. */
     if (fabs(d) < 1e18 && d == (double)(long long)d) {
         snprintf(buf, sizeof(buf), "%lld", (long long)d);
-        return strdup(buf);
+        return awkStrdup(buf);
     }
     snprintf(buf, sizeof(buf), fmt && *fmt ? fmt : "%.6g", d);
-    return strdup(buf);
+    return awkStrdup(buf);
 }
 
 char *awkToStrFmt(const AwkValue *v, const char *fmt) {
     switch (v->kind) {
-        case AWK_V_UNINIT: return strdup("");
+        case AWK_V_UNINIT: return awkStrdup("");
         case AWK_V_NUM: return awkFormatNum(v->num, fmt);
         case AWK_V_STR:
         case AWK_V_STRNUM:
-            return strdup(v->str ? v->str : "");
+            return awkStrdup(v->str ? v->str : "");
     }
-    return strdup("");
+    return awkStrdup("");
 }
 
 int awkCompare(const AwkValue *a, const AwkValue *b, const char *convfmt) {
@@ -234,6 +234,24 @@ void *awkAlloc(size_t size) {
     void *block = malloc(size ? size : 1);
     if (!block) awkOutOfMemory();
     return block;
+}
+
+void *awkCalloc(size_t count, size_t size) {
+    void *block = calloc(count ? count : 1, size ? size : 1);
+    if (!block) awkOutOfMemory();
+    return block;
+}
+
+char *awkStrdup(const char *s) {
+    char *copy = strdup(s);
+    if (!copy) awkOutOfMemory();
+    return copy;
+}
+
+char *awkStrndup(const char *s, size_t n) {
+    char *copy = strndup(s, n);
+    if (!copy) awkOutOfMemory();
+    return copy;
 }
 
 int awkRunGuarded(int (*body)(void *arg), void *arg) {

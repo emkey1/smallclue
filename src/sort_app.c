@@ -704,7 +704,7 @@ int smallclueSortCommand(int argc, char **argv) {
     memset(&o, 0, sizeof(o));
     o.tab = -1;
     o.delim = '\n';
-    char **files = (char **)calloc((size_t)argc + 1, sizeof(char *));
+    char **files = (char **)gnuCalloc((size_t)argc + 1, sizeof(char *));
     size_t nfiles = 0;
     int status = 0;
     SortCtx x;
@@ -855,7 +855,7 @@ int smallclueSortCommand(int argc, char **argv) {
                 status = SORT_FAILURE;
                 goto done;
             }
-            files[nfiles] = strndup(names.v[i].text, names.v[i].len);
+            files[nfiles] = gnuStrndup(names.v[i].text, names.v[i].len);
             if (!files[nfiles]) break;
             nfiles++;
         }

@@ -111,17 +111,53 @@ const char *gnuQuoteLocaleAs(bool utf8, const char *s, char *buf, size_t size) {
 static _Thread_local sigjmp_buf *gnuGuardEnv = NULL;
 static _Thread_local const char *gnuGuardName = NULL;
 
-void *gnuGrow(void *ptr, size_t size) {
-    void *grown = realloc(ptr, size ? size : 1);
-    if (grown) {
-        return grown;
-    }
+static void gnuOutOfMemory(void) {
     fflush(stdout);
     fprintf(stderr, "%s: out of memory\n", gnuGuardName ? gnuGuardName : "smallclue");
     if (gnuGuardEnv) {
         siglongjmp(*gnuGuardEnv, 1);
     }
     exit(1);
+}
+
+void *gnuGrow(void *ptr, size_t size) {
+    void *grown = realloc(ptr, size ? size : 1);
+    if (!grown) {
+        gnuOutOfMemory();
+    }
+    return grown;
+}
+
+void *gnuAlloc(size_t size) {
+    void *block = malloc(size ? size : 1);
+    if (!block) {
+        gnuOutOfMemory();
+    }
+    return block;
+}
+
+void *gnuCalloc(size_t count, size_t size) {
+    void *block = calloc(count ? count : 1, size ? size : 1);
+    if (!block) {
+        gnuOutOfMemory();
+    }
+    return block;
+}
+
+char *gnuStrdup(const char *s) {
+    char *copy = strdup(s);
+    if (!copy) {
+        gnuOutOfMemory();
+    }
+    return copy;
+}
+
+char *gnuStrndup(const char *s, size_t n) {
+    char *copy = strndup(s, n);
+    if (!copy) {
+        gnuOutOfMemory();
+    }
+    return copy;
 }
 
 int gnuRunGuarded(const char *name, int (*entry)(int, char **), int argc, char **argv) {

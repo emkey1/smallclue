@@ -393,7 +393,7 @@ static void findFsType(Find *f, dev_t dev, char *out, size_t n) {
         FILE *fp = fopen("/proc/self/mounts", "r");
         if (!fp) return;
         size_t cap = 4096, len = 0;
-        f->mounts = (char *)malloc(cap);
+        f->mounts = (char *)gnuAlloc(cap);
         size_t got;
         while (f->mounts && (got = fread(f->mounts + len, 1, cap - len - 1, fp)) > 0) {
             len += got;
@@ -690,7 +690,7 @@ static bool findRun(Find *f, char **argv, const char *dir) {
 
 static char *findReplace(const char *arg, const char *path) {
     const char *m = strstr(arg, "{}");
-    if (!m) return strdup(arg);
+    if (!m) return gnuStrdup(arg);
     size_t pl = strlen(path), n = 0;
     for (const char *p = arg; (p = strstr(p, "{}")); p += 2) n++;
     char *out = (char *)malloc(strlen(arg) + n * pl + 1), *o = out;
@@ -716,9 +716,9 @@ static void findSplitDir(const FindEntry *e, char **dir, char **name) {
     const char *slash = strrchr(e->real, '/');
     size_t dl = slash ? (size_t)(slash - e->real) : 0;
     while (slash && dl > 0 && e->real[dl - 1] == '/') dl--;
-    if (!slash) *dir = strdup(".");
-    else if (slash == e->real || dl == 0) *dir = strdup("/");
-    else *dir = strndup(e->real, dl);
+    if (!slash) *dir = gnuStrdup(".");
+    else if (slash == e->real || dl == 0) *dir = gnuStrdup("/");
+    else *dir = gnuStrndup(e->real, dl);
     size_t len = strlen(b) + 3;
     *name = (char *)malloc(len);
     if (*name) snprintf(*name, len, strcmp(b, "/") ? "./%s" : "%s", b);
@@ -1067,7 +1067,7 @@ static char *findToEre(const char *s, char dialect) {
 
 static bool findCompileRegex(Find *f, FindNode *n, const char *pat, bool icase) {
     bool ere = !f->emacs && (f->regexType & REG_EXTENDED);
-    char *src = ere ? strdup(pat) : findToEre(pat, f->emacs ? 'e' : 'b');
+    char *src = ere ? gnuStrdup(pat) : findToEre(pat, f->emacs ? 'e' : 'b');
     if (!src) return false;
     size_t len = strlen(src) + 8;
     char *anchored = (char *)malloc(len);
@@ -1101,7 +1101,7 @@ static FILE *findOpenOut(Find *f, const char *name) {
     if (nn) f->fileNames = nn;
     if (!nf || !nn) { fclose(fp); return NULL; }
     f->files[f->nfiles] = fp;
-    f->fileNames[f->nfiles] = strdup(name);
+    f->fileNames[f->nfiles] = gnuStrdup(name);
     f->nfiles++;
     return fp;
 }

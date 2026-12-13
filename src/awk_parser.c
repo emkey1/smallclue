@@ -36,7 +36,7 @@ typedef struct {
 } AwkParser;
 
 AwkNode *awkNewNode(AwkNodeKind kind) {
-    AwkNode *n = (AwkNode *)calloc(1, sizeof(AwkNode));
+    AwkNode *n = (AwkNode *)awkCalloc(1, sizeof(AwkNode));
     n->kind = kind;
     return n;
 }
@@ -169,7 +169,7 @@ static AwkNode *parseLvalueForGetline(AwkParser *p) {
         return n;
     }
     if (awkCheck(p, AWK_TOK_NAME)) {
-        char *name = strdup(p->cur.text);
+        char *name = awkStrdup(p->cur.text);
         awkParserAdvance(p);
         if (awkAccept(p, AWK_TOK_LBRACKET)) {
             AwkNode *n = awkNewNode(AWK_E_ARRAYREF);
@@ -219,13 +219,13 @@ static AwkNode *parsePrimary(AwkParser *p) {
         }
         case AWK_TOK_STRING: {
             n = awkNewNode(AWK_E_STR);
-            n->str = strdup(p->cur.text);
+            n->str = awkStrdup(p->cur.text);
             awkParserAdvance(p);
             return n;
         }
         case AWK_TOK_ERE: {
             n = awkNewNode(AWK_E_REGEX);
-            n->str = strdup(p->cur.text);
+            n->str = awkStrdup(p->cur.text);
             awkParserAdvance(p);
             return n;
         }
@@ -252,7 +252,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
             AwkNode *first = parseExpr(p);
             if (awkCheck(p, AWK_TOK_COMMA)) {
                 int cnt = 1;
-                AwkNode **items = (AwkNode **)malloc(sizeof(AwkNode *));
+                AwkNode **items = (AwkNode **)awkAlloc(sizeof(AwkNode *));
                 items[0] = first;
                 while (awkAccept(p, AWK_TOK_COMMA)) {
                     awkSkipOptNewlines(p);
@@ -270,7 +270,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
             awkExpect(p, AWK_TOK_RPAREN, "')'");
             p->printCtx = savedCtx;
             n = awkNewNode(AWK_E_GROUP);
-            n->list = (AwkNode **)malloc(sizeof(AwkNode *));
+            n->list = (AwkNode **)awkAlloc(sizeof(AwkNode *));
             n->list[0] = first;
             n->listCount = 1;
             return n;
@@ -278,7 +278,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
         case AWK_TOK_GETLINE:
             return parseGetline(p);
         case AWK_TOK_BUILTIN_FUNC: {
-            char *name = strdup(p->cur.text);
+            char *name = awkStrdup(p->cur.text);
             awkParserAdvance(p);
             n = awkNewNode(AWK_E_CALL);
             n->str = name;
@@ -308,7 +308,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
             return n;
         }
         case AWK_TOK_FUNC_NAME: {
-            char *name = strdup(p->cur.text);
+            char *name = awkStrdup(p->cur.text);
             awkParserAdvance(p);
             n = awkNewNode(AWK_E_CALL);
             n->str = name;
@@ -338,7 +338,7 @@ static AwkNode *parsePrimary(AwkParser *p) {
             return n;
         }
         case AWK_TOK_NAME: {
-            char *name = strdup(p->cur.text);
+            char *name = awkStrdup(p->cur.text);
             awkParserAdvance(p);
             if (awkAccept(p, AWK_TOK_LBRACKET)) {
                 n = awkNewNode(AWK_E_ARRAYREF);
@@ -527,7 +527,7 @@ static AwkNode *parseIn(AwkParser *p) {
             awkSyntaxError(p, "expected array name after 'in'");
             break;
         }
-        char *arrName = strdup(p->cur.text);
+        char *arrName = awkStrdup(p->cur.text);
         awkParserAdvance(p);
         AwkNode *n = awkNewNode(AWK_E_IN);
         n->str = arrName;
@@ -535,7 +535,7 @@ static AwkNode *parseIn(AwkParser *p) {
             n->list = left->list;
             n->listCount = left->listCount;
         } else {
-            n->list = (AwkNode **)malloc(sizeof(AwkNode *));
+            n->list = (AwkNode **)awkAlloc(sizeof(AwkNode *));
             n->list[0] = (left->kind == AWK_E_GROUP && left->listCount == 1) ? left->list[0] : left;
             n->listCount = 1;
         }
@@ -688,7 +688,7 @@ static AwkNode *parseSimpleStatement(AwkParser *p) {
             awkSyntaxError(p, "expected array name after delete");
             return awkNewNode(AWK_S_DELETE_ALL);
         }
-        char *name = strdup(p->cur.text);
+        char *name = awkStrdup(p->cur.text);
         awkParserAdvance(p);
         if (awkAccept(p, AWK_TOK_LBRACKET)) {
             AwkNode *n = awkNewNode(AWK_S_DELETE);
@@ -783,13 +783,13 @@ static AwkNode *parseStatement(AwkParser *p) {
                 bool isForIn = (t.type == AWK_TOK_IN);
                 awkTokenFree(&t);
                 if (isForIn) {
-                    char *varName = strdup(p->cur.text);
+                    char *varName = awkStrdup(p->cur.text);
                     awkParserAdvance(p); /* NAME */
                     awkParserAdvance(p); /* in */
                     if (!awkCheck(p, AWK_TOK_NAME)) {
                         awkSyntaxError(p, "expected array name in for-in");
                     }
-                    char *arrName = strdup(p->cur.text);
+                    char *arrName = awkStrdup(p->cur.text);
                     awkParserAdvance(p);
                     awkExpect(p, AWK_TOK_RPAREN, "')'");
                     awkSkipOptNewlines(p);
@@ -812,7 +812,7 @@ static AwkNode *parseStatement(AwkParser *p) {
             AwkNode *body = parseStatement(p);
             AwkNode *n = awkNewNode(AWK_S_FOR);
             n->a = init; n->b = cond; n->c = post;
-            n->list = (AwkNode **)malloc(sizeof(AwkNode *));
+            n->list = (AwkNode **)awkAlloc(sizeof(AwkNode *));
             n->list[0] = body;
             n->listCount = 1;
             return n;
@@ -878,7 +878,7 @@ static AwkNode *parseFunctionDef(AwkParser *p) {
     awkParserAdvance(p); /* function/func */
     AwkNode *n = awkNewNode(AWK_ITEM_FUNC);
     if (awkCheck(p, AWK_TOK_NAME) || awkCheck(p, AWK_TOK_FUNC_NAME)) {
-        n->str = strdup(p->cur.text);
+        n->str = awkStrdup(p->cur.text);
         awkParserAdvance(p);
     } else {
         awkSyntaxError(p, "expected function name");
@@ -910,7 +910,7 @@ AwkProgram *awkParseProgram(const char *text, const char *srcName) {
     /* mawk reads the program with a newline after it, which its line
      * numbers in errors count */
     size_t tlen = strlen(text);
-    char *src = (char *)malloc(tlen + 2);
+    char *src = (char *)awkAlloc(tlen + 2);
     memcpy(src, text, tlen);
     memcpy(src + tlen, "\n", 2);
     parser.srcName = srcName;
@@ -918,7 +918,7 @@ AwkProgram *awkParseProgram(const char *text, const char *srcName) {
     parser.lx.srcName = srcName;
     awkParserAdvance(&parser);
 
-    AwkProgram *prog = (AwkProgram *)calloc(1, sizeof(AwkProgram));
+    AwkProgram *prog = (AwkProgram *)awkCalloc(1, sizeof(AwkProgram));
     awkSkipTerms(&parser);
     while (!awkCheck(&parser, AWK_TOK_EOF) && !parser.error) {
         AwkNode *item;

@@ -350,11 +350,11 @@ static char *gzStrip(const Gz *g, const char *name) {
     size_t bl = strlen(base);
     if (g->suffix && strcmp(g->suffix, ".gz")) {
         size_t sl = strlen(g->suffix);
-        if (bl > sl && !strcmp(name + n - sl, g->suffix)) return strndup(name, n - sl);
+        if (bl > sl && !strcmp(name + n - sl, g->suffix)) return gnuStrndup(name, n - sl);
     }
     for (int i = 0; gzKnownSuffixes[i]; i++) {
         size_t sl = strlen(gzKnownSuffixes[i]);
-        if (bl > sl && !strcmp(name + n - sl, gzKnownSuffixes[i])) return strndup(name, n - sl);
+        if (bl > sl && !strcmp(name + n - sl, gzKnownSuffixes[i])) return gnuStrndup(name, n - sl);
     }
     if (bl > 4 && (!strcmp(name + n - 4, ".tgz") || !strcmp(name + n - 4, ".taz"))) {
         char *r = (char *)gnuGrow(NULL, n + 2);
@@ -400,7 +400,7 @@ static void gzDir(Gz *g, const char *dir) {
     while ((e = readdir(d))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
         size_t n = strlen(dir) + strlen(e->d_name) + 2;
-        char *p = (char *)malloc(n);
+        char *p = (char *)gnuAlloc(n);
         snprintf(p, n, "%s/%s", dir, e->d_name);
         gzOne(g, p);
         free(p);
@@ -481,7 +481,7 @@ static void gzOne(Gz *g, const char *name) {
     if (lstat(name, &st) != 0) {
         /* gunzip foo means foo.gz */
         if (errno == ENOENT && g->mode != GZ_COMPRESS) {
-            char *alt = (char *)malloc(strlen(name) + strlen(g->suffix) + 1);
+            char *alt = (char *)gnuAlloc(strlen(name) + strlen(g->suffix) + 1);
             sprintf(alt, "%s%s", name, g->suffix);
             if (lstat(alt, &st) == 0) {
                 gzOne(g, alt);
@@ -535,7 +535,7 @@ static void gzOne(Gz *g, const char *name) {
     }
     char *outName = NULL;
     if (g->mode == GZ_COMPRESS) {
-        outName = (char *)malloc(strlen(name) + strlen(g->suffix) + 1);
+        outName = (char *)gnuAlloc(strlen(name) + strlen(g->suffix) + 1);
         sprintf(outName, "%s%s", name, g->suffix);
     } else if (g->mode == GZ_DECOMPRESS && !g->toStdout) {
         outName = gzStrip(g, name);
@@ -553,7 +553,7 @@ static void gzOne(Gz *g, const char *name) {
             memset(&hm, 0, sizeof(hm));
             if (hi.fd >= 0 && gzHeader(&hi, &hm) == 0 && hm.hasName && hm.name[0] && !strchr(hm.name, '/')) {
                 size_t dl = (size_t)(gzBase(name) - name);
-                char *want = (char *)malloc(dl + strlen(hm.name) + 1);
+                char *want = (char *)gnuAlloc(dl + strlen(hm.name) + 1);
                 memcpy(want, name, dl);
                 strcpy(want + dl, hm.name);
                 free(outName);

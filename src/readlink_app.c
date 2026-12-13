@@ -366,7 +366,7 @@ int smallclueRealpathCommand(int argc, char **argv) {
         }
     }
     if (relBase == relTo) {
-        canBase = canTo ? strdup(canTo) : NULL;
+        canBase = canTo ? gnuStrdup(canTo) : NULL;
     } else if (relBase) {
         canBase = rlRealpathCanon(relBase, mode, nolinks, logical);
         struct stat st;

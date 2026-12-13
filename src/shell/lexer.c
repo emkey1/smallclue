@@ -1,4 +1,5 @@
 #include "lexer.h"
+#include "../gnu_util.h"
 #include "sh_utils.h"
 
 #include "quote_markers.h"
@@ -9,7 +10,7 @@
 
 static char *shellCopyRange(const char *src, size_t start, size_t end) {
     if (end <= start) {
-        return strdup("");
+        return gnuStrdup("");
     }
     size_t len = end - start;
     char *out = (char *)malloc(len + 1);
@@ -171,7 +172,7 @@ static ShellToken makeSimpleToken(ShellLexer *lexer, ShellTokenType type, const 
     if (lexeme && len > 0) {
         tok.lexeme = shellCopyRange(lexeme, 0, len);
     } else if (lexeme) {
-        tok.lexeme = strdup("");
+        tok.lexeme = gnuStrdup("");
     }
     return tok;
 }
@@ -204,7 +205,7 @@ static ShellToken makeEOFToken(ShellLexer *lexer) {
     tok.type = SHELL_TOKEN_EOF;
     tok.base_type = SHELL_TOKEN_EOF;
     tok.reserved_type = SHELL_TOKEN_EOF;
-    tok.lexeme = strdup("");
+    tok.lexeme = gnuStrdup("");
     tok.length = 0;
     tok.line = lexer ? lexer->line : 1;
     tok.column = lexer ? lexer->column : 1;
@@ -226,7 +227,7 @@ static ShellToken makeErrorToken(ShellLexer *lexer, const char *message) {
     tok.type = SHELL_TOKEN_ERROR;
     tok.base_type = SHELL_TOKEN_ERROR;
     tok.reserved_type = SHELL_TOKEN_ERROR;
-    tok.lexeme = message ? strdup(message) : strdup("lexer error");
+    tok.lexeme = message ? gnuStrdup(message) : gnuStrdup("lexer error");
     tok.length = tok.lexeme ? strlen(tok.lexeme) : 0;
     tok.line = lexer ? lexer->line : 1;
     tok.column = lexer ? lexer->column : 1;
@@ -671,7 +672,7 @@ static ShellToken scanWord(ShellLexer *lexer) {
     tok.base_type = SHELL_TOKEN_WORD;
     tok.reserved_type = SHELL_TOKEN_WORD;
     tok.length = bufLen;
-    tok.lexeme = buffer ? buffer : strdup("");
+    tok.lexeme = buffer ? buffer : gnuStrdup("");
     tok.line = lexer->line;
     tok.column = lexer->column;
     tok.single_quoted = sawSingleQuotedSegment && !sawDoubleQuotedSegment && !sawUnquotedSegment;

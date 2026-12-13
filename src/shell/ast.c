@@ -1,4 +1,5 @@
 #include "ast.h"
+#include "../gnu_util.h"
 #include <stdlib.h>
 #include <string.h>
 #if defined(PSCAL_TARGET_IOS)
@@ -295,7 +296,7 @@ ShellWord *shellCreateWord(const char *text, bool single_quoted, bool double_quo
     if (!word) {
         return NULL;
     }
-    word->text = text ? strdup(text) : strdup("");
+    word->text = text ? gnuStrdup(text) : gnuStrdup("");
     word->single_quoted = single_quoted;
     word->double_quoted = double_quoted;
     word->has_parameter_expansion = has_param_expansion;
@@ -347,7 +348,7 @@ ShellRedirection *shellCreateRedirection(ShellRedirectionType type, const char *
         return NULL;
     }
     redir->type = type;
-    redir->io_number = io_number ? strdup(io_number) : NULL;
+    redir->io_number = io_number ? gnuStrdup(io_number) : NULL;
     redir->target = target;
     redir->here_document = NULL;
     redir->here_string_literal = NULL;
@@ -373,7 +374,7 @@ void shellRedirectionSetHereDocument(ShellRedirection *redir, const char *payloa
         return;
     }
     free(redir->here_document);
-    redir->here_document = payload ? strdup(payload) : NULL;
+    redir->here_document = payload ? gnuStrdup(payload) : NULL;
     redir->here_document_quoted = quoted;
 }
 
@@ -390,7 +391,7 @@ void shellRedirectionSetHereStringLiteral(ShellRedirection *redir, const char *l
         return;
     }
     free(redir->here_string_literal);
-    redir->here_string_literal = literal ? strdup(literal) : NULL;
+    redir->here_string_literal = literal ? gnuStrdup(literal) : NULL;
 }
 
 const char *shellRedirectionGetHereStringLiteral(const ShellRedirection *redir) {
@@ -402,7 +403,7 @@ void shellRedirectionSetDupTarget(ShellRedirection *redir, const char *target) {
         return;
     }
     free(redir->dup_target);
-    redir->dup_target = target ? strdup(target) : NULL;
+    redir->dup_target = target ? gnuStrdup(target) : NULL;
 }
 
 const char *shellRedirectionGetDupTarget(const ShellRedirection *redir) {
@@ -591,9 +592,9 @@ ShellLoop *shellCreateCStyleForLoop(const char *initializer, const char *conditi
     loop->condition = NULL;
     loop->body = body;
     shellRedirectionArrayInit(&loop->redirections);
-    loop->cstyle_init = initializer ? strdup(initializer) : NULL;
-    loop->cstyle_condition = condition ? strdup(condition) : NULL;
-    loop->cstyle_update = update ? strdup(update) : NULL;
+    loop->cstyle_init = initializer ? gnuStrdup(initializer) : NULL;
+    loop->cstyle_condition = condition ? gnuStrdup(condition) : NULL;
+    loop->cstyle_update = update ? gnuStrdup(update) : NULL;
     if ((initializer && !loop->cstyle_init) || (condition && !loop->cstyle_condition) ||
         (update && !loop->cstyle_update)) {
         free(loop->cstyle_init);
@@ -795,9 +796,9 @@ ShellFunction *shellCreateFunction(const char *name, const char *parameter_metad
     if (!function) {
         return NULL;
     }
-    function->name = name ? strdup(name) : NULL;
+    function->name = name ? gnuStrdup(name) : NULL;
     function->parameter_metadata = parameter_metadata && *parameter_metadata
-                                        ? strdup(parameter_metadata)
+                                        ? gnuStrdup(parameter_metadata)
                                         : NULL;
     function->body = body;
     return function;

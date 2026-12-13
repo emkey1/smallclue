@@ -716,7 +716,7 @@ int smallclueDdCommand(int argc, char **argv) {
     if (d.maxRecords == 0 && d.maxBytes == 0) goto finish;
     ibuf = (unsigned char *)malloc((size_t)d.ibs + 1);
     work = (unsigned char *)malloc((size_t)d.ibs + 2);
-    d.obuf = d.conv & DDC_TWOBUFS ? (unsigned char *)malloc((size_t)d.obs) : ibuf;
+    d.obuf = d.conv & DDC_TWOBUFS ? (unsigned char *)gnuAlloc((size_t)d.obs) : ibuf;
     if (!ibuf || !work || !d.obuf) {
         fputs("dd: memory exhausted\n", stderr);
         d.exitStatus = 1;

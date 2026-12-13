@@ -1,4 +1,5 @@
 #include "nextvi_app.h"
+#include "gnu_util.h"
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -307,7 +308,7 @@ static char **smallclueCopyArgv(int argc, char **argv) {
     }
     for (int i = 0; i < argc; ++i) {
         if (argv[i]) {
-            copy[i] = strdup(argv[i]);
+            copy[i] = gnuStrdup(argv[i]);
             if (!copy[i]) {
                 for (int j = 0; j < i; ++j) {
                     free(copy[j]);

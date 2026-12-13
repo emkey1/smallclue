@@ -1,4 +1,5 @@
 #include "smallclue.h"
+#include "gnu_util.h"
 #include "common/path_truncate.h"
 #include "common/path_virtualization.h"
 
@@ -831,7 +832,7 @@ static int smallclueGitCollectIndexPaths(git_index *index,
             items = next_items;
             capacity = next;
         }
-        items[count] = strdup(entry->path);
+        items[count] = gnuStrdup(entry->path);
         if (!items[count]) {
             smallclueGitFreeStringList(items, count);
             return -1;
@@ -1837,7 +1838,7 @@ static int smallclueGitCommandRevList(git_repository *repo, int argc, char **arg
                     reverse_lines = grown;
                     reverse_capacity = new_capacity;
                 }
-                reverse_lines[reverse_count] = strdup(oid_buf);
+                reverse_lines[reverse_count] = gnuStrdup(oid_buf);
                 if (!reverse_lines[reverse_count]) {
                     for (size_t j = 0; j < reverse_count; ++j) {
                         free(reverse_lines[j]);
@@ -3743,7 +3744,7 @@ static int smallclueGitCommandAdd(git_repository *repo, int argc, char **argv) {
             whole_repo = true;
             continue;
         }
-        specs[spec_count] = strdup(spec);
+        specs[spec_count] = gnuStrdup(spec);
         origs[spec_count] = arg;
         matched[spec_count] = false;
         if (!specs[spec_count]) {
@@ -4180,7 +4181,7 @@ static int smallclueGitCleanPathListAdd(SmallclueGitCleanPathList *list, const c
         list->items = resized;
         list->cap = next;
     }
-    list->items[list->count] = strdup(path);
+    list->items[list->count] = gnuStrdup(path);
     if (!list->items[list->count]) {
         return -1;
     }
@@ -6240,7 +6241,7 @@ static int smallclueGitCommandBranchList(git_repository *repo,
 
         SmallclueGitBranchEntry *e = &entries[count++];
         memset(e, 0, sizeof(*e));
-        e->name = strdup(name);
+        e->name = gnuStrdup(name);
         e->current = (head_name && strcmp(name, head_name) == 0);
 
         const git_oid *oid = git_reference_target(ref);
@@ -6356,7 +6357,7 @@ static int smallclueGitCommandBranchList(git_repository *repo,
                 const char *subject = smallclueGitCommitSubject(commit);
                 char line[256];
                 smallclueGitCopySubjectLine(subject, line, sizeof(line));
-                e->subject = strdup(line);
+                e->subject = gnuStrdup(line);
                 git_commit_free(commit);
             }
         }
@@ -8296,7 +8297,7 @@ static int smallclueGitCommandLog(git_repository *repo, int argc, char **argv) {
                 reverse_lines = grown;
                 reverse_capacity = new_capacity;
             }
-            reverse_lines[reverse_count] = strdup(line);
+            reverse_lines[reverse_count] = gnuStrdup(line);
             if (!reverse_lines[reverse_count]) {
                 git_commit_free(commit);
                 for (size_t j = 0; j < reverse_count; ++j) {
@@ -9009,7 +9010,7 @@ static int smallclueGitCloneSubmoduleSpecAppend(SmallclueGitCloneSubmoduleSpec *
         spec->pathspecs = next_items;
         spec->pathspec_capacity = next_cap;
     }
-    spec->pathspecs[spec->pathspec_count] = strdup(pathspec);
+    spec->pathspecs[spec->pathspec_count] = gnuStrdup(pathspec);
     if (!spec->pathspecs[spec->pathspec_count]) {
         return -1;
     }

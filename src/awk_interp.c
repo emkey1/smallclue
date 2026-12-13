@@ -40,9 +40,9 @@ static unsigned long awkHashStr(const char *s) {
 }
 
 static AwkArray *awkArrayNew(void) {
-    AwkArray *a = (AwkArray *)calloc(1, sizeof(AwkArray));
+    AwkArray *a = (AwkArray *)awkCalloc(1, sizeof(AwkArray));
     a->bucketCount = 16;
-    a->buckets = (AwkArrayEntry **)calloc((size_t)a->bucketCount, sizeof(AwkArrayEntry *));
+    a->buckets = (AwkArrayEntry **)awkCalloc((size_t)a->bucketCount, sizeof(AwkArrayEntry *));
     return a;
 }
 
@@ -63,7 +63,7 @@ static void awkArrayClear(AwkArray *a) {
 
 static void awkArrayRehash(AwkArray *a) {
     int newCount = a->bucketCount * 2;
-    AwkArrayEntry **newBuckets = (AwkArrayEntry **)calloc((size_t)newCount, sizeof(AwkArrayEntry *));
+    AwkArrayEntry **newBuckets = (AwkArrayEntry **)awkCalloc((size_t)newCount, sizeof(AwkArrayEntry *));
     for (int i = 0; i < a->bucketCount; ++i) {
         AwkArrayEntry *e = a->buckets[i];
         while (e) {
@@ -94,8 +94,8 @@ static AwkArrayEntry *awkArrayGetOrCreate(AwkArray *a, const char *key) {
     if (e) return e;
     if (a->count + 1 > a->bucketCount * 2) awkArrayRehash(a);
     unsigned long h = awkHashStr(key) % (unsigned long)a->bucketCount;
-    e = (AwkArrayEntry *)malloc(sizeof(AwkArrayEntry));
-    e->key = strdup(key);
+    e = (AwkArrayEntry *)awkAlloc(sizeof(AwkArrayEntry));
+    e->key = awkStrdup(key);
     e->val = awkValUninit();
     e->next = a->buckets[h];
     a->buckets[h] = e;
@@ -219,7 +219,7 @@ static AwkVar *awkGetOrCreateGlobal(const char *name) {
         gInterp.globals = (AwkVar *)awkGrow(gInterp.globals, sizeof(AwkVar) * (size_t)gInterp.globalCap);
     }
     AwkVar *nv = &gInterp.globals[gInterp.globalCount++];
-    nv->name = strdup(name);
+    nv->name = awkStrdup(name);
     nv->isArray = false;
     nv->scalar = awkValUninit();
     nv->arr = NULL;
@@ -348,7 +348,7 @@ static void awkFreeFields(void) {
 
 static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFields, int *outCount) {
     int cap = 8, cnt = 0;
-    char **fields = (char **)malloc(sizeof(char *) * (size_t)cap);
+    char **fields = (char **)awkAlloc(sizeof(char *) * (size_t)cap);
 
     if (strcmp(fs, " ") == 0) {
         const char *p = line;
@@ -359,7 +359,7 @@ static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFiel
             while (*p && *p != ' ' && *p != '\t' && *p != '\n') p++;
             size_t len = (size_t)(p - start);
             if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
-            fields[cnt] = (char *)malloc(len + 1);
+            fields[cnt] = (char *)awkAlloc(len + 1);
             memcpy(fields[cnt], start, len);
             fields[cnt][len] = '\0';
             cnt++;
@@ -372,7 +372,7 @@ static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFiel
             if (*p == sep || *p == '\0') {
                 size_t len = (size_t)(p - start);
                 if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
-                fields[cnt] = (char *)malloc(len + 1);
+                fields[cnt] = (char *)awkAlloc(len + 1);
                 memcpy(fields[cnt], start, len);
                 fields[cnt][len] = '\0';
                 cnt++;
@@ -387,7 +387,7 @@ static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFiel
         /* empty FS: split into individual characters */
         for (const char *p = line; *p; ++p) {
             if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
-            fields[cnt] = (char *)malloc(2);
+            fields[cnt] = (char *)awkAlloc(2);
             fields[cnt][0] = *p;
             fields[cnt][1] = '\0';
             cnt++;
@@ -404,14 +404,14 @@ static void awkSplitLineWithFS(const char *line, const char *fs, char ***outFiel
                 if (regexec(&re, p, 1, &m, 0) == 0 && m.rm_so != m.rm_eo) {
                     size_t len = (size_t)m.rm_so;
                     if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
-                    fields[cnt] = (char *)malloc(len + 1);
+                    fields[cnt] = (char *)awkAlloc(len + 1);
                     memcpy(fields[cnt], p, len);
                     fields[cnt][len] = '\0';
                     cnt++;
                     p += m.rm_eo;
                 } else {
                     if (cnt == cap) { cap *= 2; fields = (char **)awkGrow(fields, sizeof(char *) * (size_t)cap); }
-                    fields[cnt] = strdup(p);
+                    fields[cnt] = awkStrdup(p);
                     cnt++;
                     break;
                 }
@@ -433,7 +433,7 @@ static void awkResplitFields(void) {
     int cnt = 0;
     if (gAwkParagraphMode && strcmp(fs, " ") != 0) {
         /* newline is always an additional separator in paragraph mode */
-        char *rec = strdup(gInterp.record);
+        char *rec = awkStrdup(gInterp.record);
         char *saveptr = NULL;
         char *line = strtok_r(rec, "\n", &saveptr);
         while (line) {
@@ -480,7 +480,7 @@ static void awkRebuildRecord(void) {
 
 static void awkSetRecord(const char *s) {
     free(gInterp.record);
-    gInterp.record = strdup(s);
+    gInterp.record = awkStrdup(s);
     awkResplitFields();
 }
 
@@ -500,12 +500,12 @@ static void awkSetField(int idx, const char *val) {
     if (idx > gInterp.nfields) {
         int oldCount = gInterp.nfields;
         gInterp.fields = (char **)awkGrow(gInterp.fields, sizeof(char *) * (size_t)idx);
-        for (int i = oldCount; i < idx; ++i) gInterp.fields[i] = strdup("");
+        for (int i = oldCount; i < idx; ++i) gInterp.fields[i] = awkStrdup("");
         gInterp.nfields = idx;
         awkSetScalar("NF", awkValNum(idx));
     }
     free(gInterp.fields[idx - 1]);
-    gInterp.fields[idx - 1] = strdup(val);
+    gInterp.fields[idx - 1] = awkStrdup(val);
     awkRebuildRecord();
 }
 
@@ -516,7 +516,7 @@ static void awkSetNF(int newNF) {
         gInterp.nfields = newNF;
     } else if (newNF > gInterp.nfields) {
         gInterp.fields = (char **)awkGrow(gInterp.fields, sizeof(char *) * (size_t)newNF);
-        for (int i = gInterp.nfields; i < newNF; ++i) gInterp.fields[i] = strdup("");
+        for (int i = gInterp.nfields; i < newNF; ++i) gInterp.fields[i] = awkStrdup("");
         gInterp.nfields = newNF;
     }
     awkSetScalar("NF", awkValNum(newNF));
@@ -551,8 +551,8 @@ static FILE *awkOpenOutputStream(const char *name, AwkRedirKind kind) {
         fp = fopen(name, mode);
     }
     if (!fp) return NULL;
-    AwkStream *ns = (AwkStream *)calloc(1, sizeof(AwkStream));
-    ns->name = strdup(name);
+    AwkStream *ns = (AwkStream *)awkCalloc(1, sizeof(AwkStream));
+    ns->name = awkStrdup(name);
     ns->fp = fp;
     ns->isPipe = isPipe;
     ns->forWrite = true;
@@ -567,8 +567,8 @@ static FILE *awkOpenInputStream(const char *name, bool isPipe) {
     if (s && !s->forWrite) return s->fp;
     FILE *fp = isPipe ? popen(name, "r") : fopen(name, "r");
     if (!fp) return NULL;
-    AwkStream *ns = (AwkStream *)calloc(1, sizeof(AwkStream));
-    ns->name = strdup(name);
+    AwkStream *ns = (AwkStream *)awkCalloc(1, sizeof(AwkStream));
+    ns->name = awkStrdup(name);
     ns->fp = fp;
     ns->isPipe = isPipe;
     ns->forWrite = false;
@@ -655,7 +655,7 @@ static void awkRuntimeError(const char *fmt, ...) {
 static char *awkSprintfImpl(const char *fmt, AwkNode **args, int argCount, int startArg, const char *who,
                             size_t *outLen) {
     size_t cap = 256, len = 0;
-    char *out = (char *)malloc(cap);
+    char *out = (char *)awkAlloc(cap);
     out[0] = '\0';
     int argi = startArg;
 
@@ -745,10 +745,10 @@ static char *awkSprintfImpl(const char *fmt, AwkNode **args, int argCount, int s
             }
             case 's': {
                 spec[si++] = 's'; spec[si] = '\0';
-                char *sv = haveArg ? awkToStrFmt(&av, "%.6g") : strdup("");
+                char *sv = haveArg ? awkToStrFmt(&av, "%.6g") : awkStrdup("");
                 int need = snprintf(NULL, 0, spec, sv);
                 if (need < 0) need = 0;
-                char *tmp = (char *)malloc((size_t)need + 1);
+                char *tmp = (char *)awkAlloc((size_t)need + 1);
                 snprintf(tmp, (size_t)need + 1, spec, sv);
                 APPEND_STR(tmp);
                 free(tmp);
@@ -788,9 +788,9 @@ static char *awkBuiltinSubstr(const char *s, double mArg, bool haveN, double nAr
         if (hi < lo) hi = lo;
     }
     if (lo > slen) lo = slen;
-    if (lo >= hi) return strdup("");
+    if (lo >= hi) return awkStrdup("");
     size_t len = (size_t)(hi - lo);
-    char *r = (char *)malloc(len + 1);
+    char *r = (char *)awkAlloc(len + 1);
     memcpy(r, s + lo, len);
     r[len] = '\0';
     return r;
@@ -807,7 +807,7 @@ static int awkDoSub(const char *pattern, const char *repl, const char *target, b
         return 0;
     }
     size_t tlen = strlen(target), cap = tlen * 2 + 64, len = 0;
-    char *out = (char *)malloc(cap);
+    char *out = (char *)awkAlloc(cap);
     out[0] = '\0';
     #define ENSURE2(n) do { if (len + (n) + 1 > cap) { while (len + (n) + 1 > cap) cap *= 2; out = (char*)awkGrow(out, cap); } } while (0)
     #define APPEND_N(s, n) do { ENSURE2(n); memcpy(out+len, s, n); len += (n); out[len]='\0'; } while(0)
@@ -908,14 +908,14 @@ static AwkValue awkCallBuiltin(AwkNode *call) {
         char *fs;
         if (argc >= 3) {
             if (args[2]->kind == AWK_E_REGEX) {
-                fs = strdup(args[2]->str);
+                fs = awkStrdup(args[2]->str);
             } else {
                 AwkValue fv = awkEval(args[2]);
                 fs = awkToStrFmt(&fv, "%.6g");
                 awkValFree(&fv);
             }
         } else {
-            fs = strdup(awkGetVarStr("FS"));
+            fs = awkStrdup(awkGetVarStr("FS"));
         }
         char **fields = NULL; int cnt = 0;
         if (s[0] != '\0') awkSplitLineWithFS(s, fs, &fields, &cnt);
@@ -935,7 +935,7 @@ static AwkValue awkCallBuiltin(AwkNode *call) {
     if (strcmp(name, "sub") == 0 || strcmp(name, "gsub") == 0) {
         bool global = (name[0] == 'g');
         char *pattern;
-        if (args[0]->kind == AWK_E_REGEX) pattern = strdup(args[0]->str);
+        if (args[0]->kind == AWK_E_REGEX) pattern = awkStrdup(args[0]->str);
         else { AwkValue pv = awkEval(args[0]); pattern = awkToStrFmt(&pv, "%.6g"); awkValFree(&pv); }
         AwkValue rv = awkEval(args[1]);
         char *repl = awkToStrFmt(&rv, "%.6g");
@@ -949,7 +949,7 @@ static AwkValue awkCallBuiltin(AwkNode *call) {
             targetStr = awkToStrFmt(&tv, "%.6g");
             awkValFree(&tv);
         } else {
-            targetStr = strdup(awkGetField(0));
+            targetStr = awkStrdup(awkGetField(0));
         }
         char *result;
         int count = awkDoSub(pattern, repl, targetStr, global, &result);
@@ -966,7 +966,7 @@ static AwkValue awkCallBuiltin(AwkNode *call) {
         char *s = awkToStrFmt(&sv, "%.6g");
         awkValFree(&sv);
         char *pattern;
-        if (args[1]->kind == AWK_E_REGEX) pattern = strdup(args[1]->str);
+        if (args[1]->kind == AWK_E_REGEX) pattern = awkStrdup(args[1]->str);
         else { AwkValue pv = awkEval(args[1]); pattern = awkToStrFmt(&pv, "%.6g"); awkValFree(&pv); }
         regex_t re;
         double result = 0;
@@ -1140,10 +1140,10 @@ static AwkValue awkCallUser(AwkNode *call) {
     memset(&fr, 0, sizeof(fr));
     fr.paramCount = fn->paramCount;
     fr.paramNames = fn->params;
-    fr.scalars = (AwkValue *)calloc((size_t)fn->paramCount, sizeof(AwkValue));
-    fr.arrays = (AwkArray **)calloc((size_t)fn->paramCount, sizeof(AwkArray *));
-    fr.isArray = (bool *)calloc((size_t)fn->paramCount, sizeof(bool));
-    fr.ownsArray = (bool *)calloc((size_t)fn->paramCount, sizeof(bool));
+    fr.scalars = (AwkValue *)awkCalloc((size_t)fn->paramCount, sizeof(AwkValue));
+    fr.arrays = (AwkArray **)awkCalloc((size_t)fn->paramCount, sizeof(AwkArray *));
+    fr.isArray = (bool *)awkCalloc((size_t)fn->paramCount, sizeof(bool));
+    fr.ownsArray = (bool *)awkCalloc((size_t)fn->paramCount, sizeof(bool));
     for (int i = 0; i < fn->paramCount; ++i) fr.scalars[i] = awkValUninit();
 
     int nargs = call->listCount;
@@ -1442,7 +1442,7 @@ static AwkValue awkEval(AwkNode *n) {
             char *s = awkToStrFmt(&sv, "%.6g");
             awkValFree(&sv);
             char *pattern;
-            if (n->b->kind == AWK_E_REGEX) pattern = strdup(n->b->str);
+            if (n->b->kind == AWK_E_REGEX) pattern = awkStrdup(n->b->str);
             else { AwkValue pv = awkEval(n->b); pattern = awkToStrFmt(&pv, "%.6g"); awkValFree(&pv); }
             regex_t re;
             bool matched = false;
@@ -1478,7 +1478,7 @@ static AwkValue awkEval(AwkNode *n) {
             char *sb = awkToStrFmt(&b, awkGetVarStr("CONVFMT"));
             awkValFree(&a); awkValFree(&b);
             size_t la = strlen(sa), lb = strlen(sb);
-            char *r = (char *)malloc(la + lb + 1);
+            char *r = (char *)awkAlloc(la + lb + 1);
             memcpy(r, sa, la);
             memcpy(r + la, sb, lb);
             r[la + lb] = '\0';
@@ -1676,7 +1676,7 @@ static AwkSignal awkExec(AwkNode *n) {
             AwkArray *arr = awkGetArrayFor(n->str2);
             /* Snapshot keys first since the body may mutate the array. */
             int cnt = arr->count;
-            char **keys = (char **)malloc(sizeof(char *) * (size_t)(cnt > 0 ? cnt : 1));
+            char **keys = (char **)awkAlloc(sizeof(char *) * (size_t)(cnt > 0 ? cnt : 1));
             int ki = 0;
             for (int b = 0; b < arr->bucketCount; ++b) {
                 for (AwkArrayEntry *e = arr->buckets[b]; e; e = e->next) {
@@ -2022,7 +2022,7 @@ static bool awkNodeForwardsNameAsArrayCall(AwkNode *n, const char *name) {
 static void awkAnalyzeFunctionArrayParams(void) {
     for (int i = 0; i < gInterp.funcCount; ++i) {
         AwkFunc *f = &gInterp.funcs[i];
-        f->paramIsArray = (bool *)calloc((size_t)(f->paramCount > 0 ? f->paramCount : 1), sizeof(bool));
+        f->paramIsArray = (bool *)awkCalloc((size_t)(f->paramCount > 0 ? f->paramCount : 1), sizeof(bool));
         for (int p = 0; p < f->paramCount; ++p) {
             f->paramIsArray[p] = awkNodeUsesNameAsArray(f->body, f->params[p]);
         }
@@ -2046,7 +2046,7 @@ static void awkAnalyzeFunctionArrayParams(void) {
 static void awkCollectFunctions(AwkProgram *prog) {
     int cnt = 0;
     for (int i = 0; i < prog->itemCount; ++i) if (prog->items[i]->kind == AWK_ITEM_FUNC) cnt++;
-    gInterp.funcs = (AwkFunc *)calloc((size_t)(cnt > 0 ? cnt : 1), sizeof(AwkFunc));
+    gInterp.funcs = (AwkFunc *)awkCalloc((size_t)(cnt > 0 ? cnt : 1), sizeof(AwkFunc));
     gInterp.funcCount = 0;
     for (int i = 0; i < prog->itemCount; ++i) {
         AwkNode *it = prog->items[i];
@@ -2089,7 +2089,7 @@ static void awkPopulateEnviron(void) {
     for (char **e = environ; e && *e; ++e) {
         char *eq = strchr(*e, '=');
         if (!eq) continue;
-        char *name = strndup(*e, (size_t)(eq - *e));
+        char *name = awkStrndup(*e, (size_t)(eq - *e));
         AwkArrayEntry *ent = awkArrayGetOrCreate(env, name);
         awkValFree(&ent->val);
         ent->val = awkValStrNum(eq + 1);
@@ -2102,7 +2102,7 @@ int awkRunProgram(AwkProgram *prog, int argc, char **argv, int argStart,
     memset(&gInterp, 0, sizeof(gInterp));
     gInterp.prog = prog;
     gInterp.randState = 1;
-    gInterp.record = strdup("");
+    gInterp.record = awkStrdup("");
 
     awkInitBuiltinVars(fsOverride);
     awkCollectFunctions(prog);
@@ -2137,7 +2137,7 @@ int awkRunProgram(AwkProgram *prog, int argc, char **argv, int argStart,
         AwkNode *it = prog->items[i];
         if (it->kind == AWK_ITEM_RULE && it->patKind != AWK_PAT_BEGIN) hasMainOrEnd = true;
     }
-    gInterp.rangeActiveByRule = (bool *)calloc((size_t)(prog->itemCount > 0 ? prog->itemCount : 1), sizeof(bool));
+    gInterp.rangeActiveByRule = (bool *)awkCalloc((size_t)(prog->itemCount > 0 ? prog->itemCount : 1), sizeof(bool));
 
     /* BEGIN */
     for (int i = 0; i < prog->itemCount && !gInterp.exiting; ++i) {

@@ -162,7 +162,7 @@ static const char *tarProgram(int c, const char *prog) {
 /* 'path' quoted for sh. */
 static char *tarShellQuote(const char *s) {
     size_t n = strlen(s);
-    char *o = (char *)malloc(n * 4 + 3), *p = o;
+    char *o = (char *)gnuAlloc(n * 4 + 3), *p = o;
     *p++ = '\'';
     for (; *s; s++) {
         if (*s == '\'') {
@@ -181,7 +181,7 @@ static char *tarShellQuote(const char *s) {
 static FILE *tarPopen(const char *cmd, const char *mode) {
     char *q = tarShellQuote(cmd);
     size_t n = strlen(q) + 32;
-    char *full = (char *)malloc(n);
+    char *full = (char *)gnuAlloc(n);
     snprintf(full, n, "exec /bin/sh -c %s", q);
     FILE *f = popen(full, mode);
     free(q);
@@ -566,7 +566,7 @@ static bool tarLongLink(Tar *t, char type, const char *text) {
     size_t n = strlen(text) + 1;
     if (!tarPutHeader(t, "././@LongLink", NULL, type, 0644, 0, 0, n, 0, "root", "root", 0, 0, false)) return false;
     size_t padded = (n + TAR_BLOCK - 1) / TAR_BLOCK * TAR_BLOCK;
-    char *b = (char *)calloc(1, padded);
+    char *b = (char *)gnuCalloc(1, padded);
     memcpy(b, text, n);
     bool ok = tarIoWrite(t, b, padded);
     free(b);
@@ -692,12 +692,12 @@ static void tarAdd(Tar *t, const char *fsPath, const char *archName, bool top) {
         t->links = (struct TarLinkSeen *)gnuGrow(t->links, (t->nlinks + 1) * sizeof(*t->links));
         t->links[t->nlinks].dev = st.st_dev;
         t->links[t->nlinks].ino = st.st_ino;
-        t->links[t->nlinks].name = strdup(name);
+        t->links[t->nlinks].name = gnuStrdup(name);
         t->nlinks++;
     }
     if (S_ISDIR(st.st_mode)) {
         size_t n = strlen(name);
-        verboseName = (char *)malloc(n + 2);
+        verboseName = (char *)gnuAlloc(n + 2);
         memcpy(verboseName, name, n);
         if (n && name[n - 1] != '/') verboseName[n++] = '/';
         verboseName[n] = '\0';
@@ -799,7 +799,7 @@ static bool tarFinish(Tar *t) {
     uintmax_t rem = t->io.total % TAR_RECORD;
     if (rem) {
         size_t need = (size_t)(TAR_RECORD - rem);
-        unsigned char *pad = (unsigned char *)calloc(1, need);
+        unsigned char *pad = (unsigned char *)gnuCalloc(1, need);
         bool ok = tarIoWrite(t, pad, need);
         free(pad);
         return ok;
@@ -846,7 +846,7 @@ static void tarPaxParse(const char *d, size_t len, TarPax *p) {
         const char *eq = memchr(kv, '=', (size_t)(recEnd - kv));
         if (eq) {
             size_t kl = (size_t)(eq - kv), vl = (size_t)(recEnd - eq - 1);
-            char *val = strndup(eq + 1, vl);
+            char *val = gnuStrndup(eq + 1, vl);
 #define PAX_IS(k) (kl == strlen(k) && !strncmp(kv, k, kl))
             if (PAX_IS("path")) free(p->path), p->path = val, val = NULL;
             else if (PAX_IS("linkpath")) free(p->linkpath), p->linkpath = val, val = NULL;
@@ -939,10 +939,10 @@ static int tarNext(Tar *t, TarEntry *e, TarPax *global, bool *firstBlock) {
             snprintf(name, sizeof(name), "%.155s/%.100s", h.prefix, h.name);
         else
             snprintf(name, sizeof(name), "%.100s", h.name);
-        e->name = strdup(local.path ? local.path : longName ? longName : global->path ? global->path : name);
+        e->name = gnuStrdup(local.path ? local.path : longName ? longName : global->path ? global->path : name);
         char link[101];
         snprintf(link, sizeof(link), "%.100s", h.linkname);
-        e->link = strdup(local.linkpath ? local.linkpath : longLink ? longLink : link);
+        e->link = gnuStrdup(local.linkpath ? local.linkpath : longLink ? longLink : link);
         e->type = h.typeflag ? h.typeflag : '0';
         if (e->type == '7') e->type = '0';
         e->mode = (mode_t)tarNumber(h.mode, 8) & 07777;
@@ -981,7 +981,7 @@ static bool tarHasData(char type) {
 }
 
 static void tarMkParents(const char *path) {
-    char *p = strdup(path);
+    char *p = gnuStrdup(path);
     for (char *s = p + 1; *s; s++) {
         if (*s != '/') continue;
         *s = '\0';
@@ -1057,7 +1057,7 @@ static bool tarExtractOne(Tar *t, const TarEntry *e, const char *path) {
         }
         t->delayed = (struct TarDelayed *)gnuGrow(t->delayed, (t->ndelayed + 1) * sizeof(*t->delayed));
         struct TarDelayed *dd = &t->delayed[t->ndelayed++];
-        dd->path = strdup(path);
+        dd->path = gnuStrdup(path);
         dd->mode = tarModeFor(t, e->mode);
         dd->mtime = e->mtime;
         dd->uid = (uid_t)e->uid;
@@ -1175,7 +1175,7 @@ static char *tarMemberPath(Tar *t, const char *raw) {
         if (!s) break;
         p = s + 1;
     }
-    return strdup(name);
+    return gnuStrdup(name);
 }
 
 static int tarReadArchive(Tar *t, TarName *names, size_t nnames, const char *base) {
@@ -1219,12 +1219,12 @@ static int tarReadArchive(Tar *t, TarName *names, size_t nnames, const char *bas
                 r = -2;
             }
         } else {
-            char *fs = base ? gnuPathJoin(base, path) : strdup(path);
+            char *fs = base ? gnuPathJoin(base, path) : gnuStrdup(path);
             TarEntry x = e;
             char *linkFs = NULL;
             if (e.type == '1') {
                 char *lp = tarMemberPath(t, e.link);
-                linkFs = lp ? (base ? gnuPathJoin(base, lp) : strdup(lp)) : strdup(e.link);
+                linkFs = lp ? (base ? gnuPathJoin(base, lp) : gnuStrdup(lp)) : gnuStrdup(e.link);
                 free(lp);
                 x.link = linkFs;
             }
@@ -1301,7 +1301,7 @@ static int tarAppend(Tar *t, TarItem *items, size_t nitems) {
         if (t->op == 'u') {
             seenNames = (char **)gnuGrow(seenNames, (nseen + 1) * sizeof(char *));
             seenTimes = (time_t *)gnuGrow(seenTimes, (nseen + 1) * sizeof(time_t));
-            seenNames[nseen] = strdup(e.name);
+            seenNames[nseen] = gnuStrdup(e.name);
             seenTimes[nseen++] = e.mtime.tv_sec;
         }
         tarSkipData(t, tarHasData(e.type) ? e.size : 0);
@@ -1324,14 +1324,14 @@ static int tarAppend(Tar *t, TarItem *items, size_t nitems) {
     char *base = NULL;
     for (size_t i = 0; i < nitems; i++) {
         if (items[i].chdir) {
-            char *nb = base && items[i].value[0] != '/' ? gnuPathJoin(base, items[i].value) : strdup(items[i].value);
+            char *nb = base && items[i].value[0] != '/' ? gnuPathJoin(base, items[i].value) : gnuStrdup(items[i].value);
             free(base);
             base = nb;
             continue;
         }
         if (t->op == 'u') {
             struct stat st;
-            char *fp = base ? gnuPathJoin(base, items[i].value) : strdup(items[i].value);
+            char *fp = base ? gnuPathJoin(base, items[i].value) : gnuStrdup(items[i].value);
             bool newer = true;
             if (lstat(fp, &st) == 0)
                 for (size_t k = 0; k < nseen; k++)
@@ -1340,7 +1340,7 @@ static int tarAppend(Tar *t, TarItem *items, size_t nitems) {
             free(fp);
             continue;
         }
-        char *fp = base ? gnuPathJoin(base, items[i].value) : strdup(items[i].value);
+        char *fp = base ? gnuPathJoin(base, items[i].value) : gnuStrdup(items[i].value);
         tarAdd(t, fp, items[i].value, true);
         free(fp);
     }
@@ -1380,7 +1380,7 @@ static int tarCreate(Tar *t, TarItem *items, size_t nitems) {
     char *base = NULL;
     for (size_t i = 0; i < nitems; i++) {
         if (items[i].chdir) {
-            char *nb = base && items[i].value[0] != '/' ? gnuPathJoin(base, items[i].value) : strdup(items[i].value);
+            char *nb = base && items[i].value[0] != '/' ? gnuPathJoin(base, items[i].value) : gnuStrdup(items[i].value);
             free(base);
             base = nb;
             struct stat st;
@@ -1392,7 +1392,7 @@ static int tarCreate(Tar *t, TarItem *items, size_t nitems) {
             }
             continue;
         }
-        char *fp = base ? gnuPathJoin(base, items[i].value) : strdup(items[i].value);
+        char *fp = base ? gnuPathJoin(base, items[i].value) : gnuStrdup(items[i].value);
         tarAdd(t, fp, items[i].value, true);
         free(fp);
     }
@@ -1466,7 +1466,7 @@ static int tarCompressFor(const char *name) {
 static void tarAddItem(TarItem **items, size_t *n, bool chdir, const char *v) {
     *items = (TarItem *)gnuGrow(*items, (*n + 1) * sizeof(TarItem));
     (*items)[*n].chdir = chdir;
-    (*items)[*n].value = strdup(v);
+    (*items)[*n].value = gnuStrdup(v);
     (*n)++;
 }
 
@@ -1510,12 +1510,12 @@ int smallclueTarCommand(int argc, char **argv) {
     char **built = NULL, **allocated = NULL;
     int nallocated = 0;
     if (argc > 1 && argv[1][0] && argv[1][0] != '-') {
-        built = (char **)calloc((size_t)argc * 2 + 2, sizeof(char *));
-        allocated = (char **)calloc(strlen(argv[1]) + 1, sizeof(char *));
+        built = (char **)gnuCalloc((size_t)argc * 2 + 2, sizeof(char *));
+        allocated = (char **)gnuCalloc(strlen(argv[1]) + 1, sizeof(char *));
         int n = 0, next = 2;
         built[n++] = argv[0];
         for (const char *p = argv[1]; *p; p++) {
-            char *opt = (char *)malloc(3);
+            char *opt = (char *)gnuAlloc(3);
             opt[0] = '-';
             opt[1] = *p;
             opt[2] = '\0';
@@ -1630,7 +1630,7 @@ int smallclueTarCommand(int argc, char **argv) {
                     id = pw->pw_uid;
                 }
                 t.ownerUid = (uid_t)id;
-                t.ownerName = !numeric || colon ? strdup(nm) : NULL;
+                t.ownerName = !numeric || colon ? gnuStrdup(nm) : NULL;
                 t.ownerSet = true;
             } else {
                 struct group *gr = !numeric || colon ? getgrnam(nm) : NULL;
@@ -1642,7 +1642,7 @@ int smallclueTarCommand(int argc, char **argv) {
                     id = gr->gr_gid;
                 }
                 t.ownerGid = (gid_t)id;
-                t.groupName = !numeric || colon ? strdup(nm) : NULL;
+                t.groupName = !numeric || colon ? gnuStrdup(nm) : NULL;
                 t.groupSet = true;
             }
             break;
@@ -1719,7 +1719,7 @@ int smallclueTarCommand(int argc, char **argv) {
         char *base = NULL;
         for (size_t i = 0; i < nitems; i++) {
             if (items[i].chdir) {
-                char *nb = base && items[i].value[0] != '/' ? gnuPathJoin(base, items[i].value) : strdup(items[i].value);
+                char *nb = base && items[i].value[0] != '/' ? gnuPathJoin(base, items[i].value) : gnuStrdup(items[i].value);
                 free(base);
                 base = nb;
                 continue;

@@ -344,7 +344,7 @@ static void odLine(Od *od, intmax_t addr, const unsigned char *block, intmax_t n
 
 static void odStrings(Od *od, intmax_t addr) {
     size_t cap = 256, len = 0;
-    char *s = (char *)malloc(cap);
+    char *s = (char *)gnuAlloc(cap);
     intmax_t start = addr;
     for (;;) {
         if (od->limit >= 0 && addr - od->skip >= od->limit) break;
@@ -546,7 +546,7 @@ int smallclueOdCommand(int argc, char **argv) {
         goto finish;
     }
     {
-        unsigned char *block = (unsigned char *)calloc(1, (size_t)od.perLine * 2 + 16);
+        unsigned char *block = (unsigned char *)gnuCalloc(1, (size_t)od.perLine * 2 + 16);
         unsigned char *prev = block + od.perLine + 8;
         intmax_t addr = od.skip, total = 0;
         bool havePrev = false, starred = false;

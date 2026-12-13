@@ -1585,6 +1585,8 @@ typedef struct {
     const char *postData; /* NULL = no request body */
     const char *userpwd;  /* NULL = no auth; else "user:password" */
     bool insecureTls;     /* true = skip TLS certificate/host verification */
+    const char *caCert;   /* --cacert: the certificates to trust, read from the file, or NULL */
+    size_t caCertLen;
     /* curl's own options; all zero for wget, which keeps its behaviour. */
     bool noFollow;        /* curl without -L: a redirect is the answer */
     bool nobody;          /* -I: HEAD, headers to the output */
@@ -3704,7 +3706,7 @@ static char *smallclueGetPass(const char *prompt) {
     }
     if (tty_fd >= 0)
         close(tty_fd);
-    char *result = (eof && !got_line) ? NULL : strdup(buf);
+    char *result = (eof && !got_line) ? NULL : gnuStrdup(buf);
     smallclueSecureMemzero(buf, sizeof(buf));
     return result;
 }
@@ -3746,7 +3748,7 @@ static char *smallclueGetPass(const char *prompt) {
             /* discard */
         }
     }
-    char *result = strdup(buf);
+    char *result = gnuStrdup(buf);
     smallclueSecureMemzero(buf, sizeof(buf));
     return result;
 }
@@ -4330,7 +4332,7 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
              "  -w FORMAT (%{http_code} %{url_effective} %{content_type} %{size_download}\n"
              "  %{time_total} %{num_redirects} %{http_version}), -D FILE (headers)\n"
              "  -X METHOD, -H HEADER, -d DATA (@FILE; --data-raw, --data-binary), -G\n"
-             "  -A AGENT, -e REFERER, -u USER:PASS, -k, -m SECS, --connect-timeout SECS\n"
+             "  -A AGENT, -e REFERER, -u USER:PASS, -k, --cacert FILE, -m SECS, --connect-timeout SECS\n"
              "  --retry N. Short options bundle (-fsSL). Exit status is curl's code"},
     {"cut", "cut -f LIST [-d DELIM] [-s] [FILE...]\n"
             "       cut -c LIST [FILE...]\n"
@@ -5436,7 +5438,7 @@ static int smallcluePsCommand(int argc, char **argv) {
     (void)argc;
     (void)argv;
     size_t cap = vprocSnapshot(NULL, 0);
-    VProcSnapshot *snaps = (cap > 0) ? (VProcSnapshot *)calloc(cap, sizeof(VProcSnapshot)) : NULL;
+    VProcSnapshot *snaps = (cap > 0) ? (VProcSnapshot *)gnuCalloc(cap, sizeof(VProcSnapshot)) : NULL;
     size_t count = snaps ? vprocSnapshot(snaps, cap) : 0;
     if (!snaps || count == 0) {
         free(snaps);
@@ -5700,7 +5702,7 @@ static int smallcluePsCommand(int argc, char **argv) {
                         cmdline[len - 1] = '\0';
                     }
                     if (cmdline[0] != '\0') {
-                        command = strdup(cmdline);
+                        command = gnuStrdup(cmdline);
                     }
                 }
             }
@@ -5727,7 +5729,7 @@ static int smallcluePsCommand(int argc, char **argv) {
                 entries[count].nice = nice_value;
                 entries[count].uid = uid;
                 entries[count].state = state_char;
-                entries[count].comm = strdup(comm_short ? comm_short : "?");
+                entries[count].comm = gnuStrdup(comm_short ? comm_short : "?");
                 entries[count].command = command;
                 count++;
             }
@@ -7030,7 +7032,7 @@ static int smallclueKillCommandOriginal(int argc, char **argv) {
             bool ok = (errno == 0 && end && *end == '\0' && vis > 0);
             if (ok) {
                 size_t cap = vprocSnapshot(NULL, 0);
-                VProcSnapshot *snaps = (cap > 0) ? (VProcSnapshot *)calloc(cap, sizeof(VProcSnapshot)) : NULL;
+                VProcSnapshot *snaps = (cap > 0) ? (VProcSnapshot *)gnuCalloc(cap, sizeof(VProcSnapshot)) : NULL;
                 size_t count = snaps ? vprocSnapshot(snaps, cap) : 0;
                 /* Prefer matching by synthetic job id to keep numbering stable. */
                 for (size_t i = 0; i < count; ++i) {
@@ -8967,7 +8969,7 @@ static void markdownLinkListFree(MarkdownLinkList *links) {
 
 static char *markdownDupTrimmed(const char *text) {
     if (!text) {
-        return strdup("");
+        return gnuStrdup("");
     }
     const char *start = text;
     while (*start && isspace((unsigned char)*start)) {
@@ -9163,7 +9165,7 @@ static int markdownEnumerateDocuments(MarkdownDocEntry **entries_out,
             if (ext) *ext = '\0';
         }
         entries[count].title = markdownExtractTitle(path);
-        entries[count].path = strdup(path);
+        entries[count].path = gnuStrdup(path);
         count++;
     }
     closedir(dir);
@@ -9830,13 +9832,13 @@ static const char *markdownRefsLookup(const char *label, size_t len) {
 
 static char *markdownSimplifyInline(const char *text) {
     if (!text) {
-        return strdup("");
+        return gnuStrdup("");
     }
     size_t len = strlen(text);
     size_t cap = len * 2 + 64;
     char *buffer = (char *)malloc(cap);
     if (!buffer) {
-        return strdup(text);
+        return gnuStrdup(text);
     }
     size_t dst = 0;
     MarkdownEmphasisFrame emphasis_stack[MARKDOWN_EMPHASIS_MAX_DEPTH];
@@ -9855,7 +9857,7 @@ static char *markdownSimplifyInline(const char *text) {
         if (ch == '\\' && text[i + 1] && ispunct((unsigned char)text[i + 1])) {
             if (!markdownInlineAppendChar(&buffer, &dst, &cap, text[i + 1])) {
                 free(buffer);
-                return strdup(text);
+                return gnuStrdup(text);
             }
             i += 2;
             continue;
@@ -9866,7 +9868,7 @@ static char *markdownSimplifyInline(const char *text) {
             if (markdownDecodeTextEntity(text, &next, decoded, sizeof(decoded))) {
                 if (!markdownInlineAppendSpan(&buffer, &dst, &cap, decoded, strlen(decoded))) {
                     free(buffer);
-                    return strdup(text);
+                    return gnuStrdup(text);
                 }
                 i = next;
                 continue;
@@ -9889,7 +9891,7 @@ static char *markdownSimplifyInline(const char *text) {
                     for (size_t j = i + 2; j < close; ++j) {
                         if (!markdownInlineAppendChar(&buffer, &dst, &cap, text[j])) {
                             free(buffer);
-                            return strdup(text);
+                            return gnuStrdup(text);
                         }
                     }
                     i = url_end + 1;
@@ -9913,12 +9915,12 @@ static char *markdownSimplifyInline(const char *text) {
                     : -1;
                 if (!markdownInlineAppendSpan(&buffer, &dst, &cap, target, strlen(target))) {
                     free(buffer);
-                    return strdup(text);
+                    return gnuStrdup(text);
                 }
                 if (number > 0 &&
                     !markdownInlineAppendLinkMarker(&buffer, &dst, &cap, number)) {
                     free(buffer);
-                    return strdup(text);
+                    return gnuStrdup(text);
                 }
                 i = close + 1;
                 continue;
@@ -9974,7 +9976,7 @@ static char *markdownSimplifyInline(const char *text) {
                         size_t original_len = close - i + 1;
                         if (!markdownInlineAppendSpan(&buffer, &dst, &cap, text + i, original_len)) {
                             free(buffer);
-                            return strdup(text);
+                            return gnuStrdup(text);
                         }
                         i = close + 1;
                         continue;
@@ -10003,13 +10005,13 @@ static char *markdownSimplifyInline(const char *text) {
                                     if (!markdownInlineAppendSpan(&buffer, &dst, &cap, "link", 4)) {
                                         free(anchor_label);
                                         free(buffer);
-                                        return strdup(text);
+                                        return gnuStrdup(text);
                                     }
                                 }
                                 if (!markdownInlineAppendLinkMarker(&buffer, &dst, &cap, link_display_number)) {
                                     free(anchor_label);
                                     free(buffer);
-                                    return strdup(text);
+                                    return gnuStrdup(text);
                                 }
                                 free(anchor_label);
                             }
@@ -10034,14 +10036,14 @@ static char *markdownSimplifyInline(const char *text) {
                         if (markdownHtmlExtractAttr(attrs, "alt", alt, sizeof(alt)) && alt[0] != '\0') {
                             if (!markdownInlineAppendSpan(&buffer, &dst, &cap, alt, strlen(alt))) {
                                 free(buffer);
-                                return strdup(text);
+                                return gnuStrdup(text);
                             }
                         } else {
                             char src[1024];
                             if (markdownHtmlExtractAttr(attrs, "src", src, sizeof(src)) && src[0] != '\0') {
                                 if (!markdownInlineAppendSpan(&buffer, &dst, &cap, src, strlen(src))) {
                                     free(buffer);
-                                    return strdup(text);
+                                    return gnuStrdup(text);
                                 }
                             }
                         }
@@ -10052,7 +10054,7 @@ static char *markdownSimplifyInline(const char *text) {
                     if (!closing && (strcmp(name, "br") == 0 || strcmp(name, "hr") == 0)) {
                         if (!markdownInlineAppendChar(&buffer, &dst, &cap, ' ')) {
                             free(buffer);
-                            return strdup(text);
+                            return gnuStrdup(text);
                         }
                         i = close + 1;
                         continue;
@@ -10094,7 +10096,7 @@ static char *markdownSimplifyInline(const char *text) {
             if (close == 0) {
                 if (!markdownInlineAppendChar(&buffer, &dst, &cap, ch)) {
                     free(buffer);
-                    return strdup(text);
+                    return gnuStrdup(text);
                 }
                 i++;
                 continue;
@@ -10102,18 +10104,18 @@ static char *markdownSimplifyInline(const char *text) {
             if (gMarkdownMarks &&
                 !markdownInlineAppendSpan(&buffer, &dst, &cap, MD_MARK_CODE, MD_MARK_LEN)) {
                 free(buffer);
-                return strdup(text);
+                return gnuStrdup(text);
             }
             for (size_t j = i + run; j < close; ++j) {
                 if (!markdownInlineAppendChar(&buffer, &dst, &cap, text[j])) {
                     free(buffer);
-                    return strdup(text);
+                    return gnuStrdup(text);
                 }
             }
             if (gMarkdownMarks &&
                 !markdownInlineAppendSpan(&buffer, &dst, &cap, MD_MARK_RESET, MD_MARK_LEN)) {
                 free(buffer);
-                return strdup(text);
+                return gnuStrdup(text);
             }
             i = close + run;
             continue;
@@ -10133,7 +10135,7 @@ static char *markdownSimplifyInline(const char *text) {
                 if (gMarkdownMarks &&
                     !markdownInlineAppendSpan(&buffer, &dst, &cap, MD_MARK_RESET, MD_MARK_LEN)) {
                     free(buffer);
-                    return strdup(text);
+                    return gnuStrdup(text);
                 }
                 i += run;
                 continue;
@@ -10149,7 +10151,7 @@ static char *markdownSimplifyInline(const char *text) {
                                               run >= 2 ? MD_MARK_BOLD : MD_MARK_EM,
                                               MD_MARK_LEN)) {
                     free(buffer);
-                    return strdup(text);
+                    return gnuStrdup(text);
                 }
                 i += run;
                 continue;
@@ -10157,7 +10159,7 @@ static char *markdownSimplifyInline(const char *text) {
             for (size_t j = 0; j < run; ++j) {
                 if (!markdownInlineAppendChar(&buffer, &dst, &cap, ch)) {
                     free(buffer);
-                    return strdup(text);
+                    return gnuStrdup(text);
                 }
             }
             i += run;
@@ -10199,12 +10201,12 @@ static char *markdownSimplifyInline(const char *text) {
                         : -1;
                     if (!markdownInlineAppendSpan(&buffer, &dst, &cap, label_buf, strlen(label_buf))) {
                         free(buffer);
-                        return strdup(text);
+                        return gnuStrdup(text);
                     }
                     if (number > 0 &&
                         !markdownInlineAppendLinkMarker(&buffer, &dst, &cap, number)) {
                         free(buffer);
-                        return strdup(text);
+                        return gnuStrdup(text);
                     }
                     i = after;
                     continue;
@@ -10223,7 +10225,7 @@ static char *markdownSimplifyInline(const char *text) {
                     char *link_url = NULL;
                     int link_display_number = -1;
                     if (gMarkdownActiveLinks) {
-                        link_label = (char *)malloc(link_label_len + 1);
+                        link_label = (char *)gnuAlloc(link_label_len + 1);
                         link_url = (char *)malloc(link_url_len + 1);
                         if (link_label && link_url) {
                             memcpy(link_label, text + i + 1, link_label_len);
@@ -10240,20 +10242,20 @@ static char *markdownSimplifyInline(const char *text) {
                                 free(link_label);
                                 free(link_url);
                                 free(buffer);
-                                return strdup(text);
+                                return gnuStrdup(text);
                             }
                         }
                     } else if (!markdownInlineAppendSpan(&buffer, &dst, &cap, "link", 4)) {
                         free(link_label);
                         free(link_url);
                         free(buffer);
-                        return strdup(text);
+                        return gnuStrdup(text);
                     }
                     if (!markdownInlineAppendLinkMarker(&buffer, &dst, &cap, link_display_number)) {
                         free(link_label);
                         free(link_url);
                         free(buffer);
-                        return strdup(text);
+                        return gnuStrdup(text);
                     }
                     free(link_label);
                     free(link_url);
@@ -10264,7 +10266,7 @@ static char *markdownSimplifyInline(const char *text) {
         }
         if (!markdownInlineAppendChar(&buffer, &dst, &cap, ch)) {
             free(buffer);
-            return strdup(text);
+            return gnuStrdup(text);
         }
         i++;
     }
@@ -11328,7 +11330,7 @@ static MarkdownHtmlTagKind markdownHtmlTagKind(const char *name) {
 
 static char *markdownConvertHtmlToMarkdownish(const char *html) {
     if (!html) {
-        return strdup("");
+        return gnuStrdup("");
     }
     size_t len = strlen(html);
     size_t start_index = 0;
@@ -11347,7 +11349,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
     size_t cap = len * 2 + 256;
     char *out = (char *)malloc(cap);
     if (!out) {
-        return strdup("");
+        return gnuStrdup("");
     }
     out[0] = '\0';
     size_t dst = 0;
@@ -11490,17 +11492,17 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
             if (!closing && heading_level > 0) {
                 if (!markdownTextAppendNewlines(&out, &dst, &cap, 2)) {
                     free(out);
-                    return strdup("");
+                    return gnuStrdup("");
                 }
                 for (int h = 0; h < heading_level; ++h) {
                     if (!markdownTextAppendChar(&out, &dst, &cap, '#')) {
                         free(out);
-                        return strdup("");
+                        return gnuStrdup("");
                     }
                 }
                 if (!markdownTextAppendChar(&out, &dst, &cap, ' ')) {
                     free(out);
-                    return strdup("");
+                    return gnuStrdup("");
                 }
                 i = close + 1;
                 continue;
@@ -11508,7 +11510,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
             if (closing && heading_level > 0) {
                 if (!markdownTextAppendNewlines(&out, &dst, &cap, 2)) {
                     free(out);
-                    return strdup("");
+                    return gnuStrdup("");
                 }
                 i = close + 1;
                 continue;
@@ -11525,7 +11527,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
                         anchor_suppress_text = false;
                         if (!markdownTextAppendChar(&out, &dst, &cap, '[')) {
                             free(out);
-                            return strdup("");
+                            return gnuStrdup("");
                         }
                     }
                 } else {
@@ -11542,7 +11544,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
                         !markdownTextAppendSpan(&out, &dst, &cap, anchor_href, strlen(anchor_href)) ||
                         !markdownTextAppendChar(&out, &dst, &cap, ')')) {
                         free(out);
-                        return strdup("");
+                        return gnuStrdup("");
                     }
                 }
                 anchor_active = false;
@@ -11557,7 +11559,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
                 if (markdownHtmlExtractAttr(attrs, "alt", alt, sizeof(alt)) && alt[0] != '\0') {
                     if (!markdownTextAppendSpan(&out, &dst, &cap, alt, strlen(alt))) {
                         free(out);
-                        return strdup("");
+                        return gnuStrdup("");
                     }
                 }
                 i = close + 1;
@@ -11568,7 +11570,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
                 if (!markdownTextAppendNewlines(&out, &dst, &cap, 1) ||
                     !markdownTextAppendSpan(&out, &dst, &cap, "- ", 2)) {
                     free(out);
-                    return strdup("");
+                    return gnuStrdup("");
                 }
                 i = close + 1;
                 continue;
@@ -11577,7 +11579,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
             if (!closing && (strcmp(tag_name, "br") == 0 || strcmp(tag_name, "hr") == 0)) {
                 if (!markdownTextAppendNewlines(&out, &dst, &cap, 1)) {
                     free(out);
-                    return strdup("");
+                    return gnuStrdup("");
                 }
                 i = close + 1;
                 continue;
@@ -11591,7 +11593,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
                  strcmp(tag_name, "tr") == 0 || strcmp(tag_name, "ul") == 0 || strcmp(tag_name, "ol") == 0)) {
                 if (!markdownTextAppendNewlines(&out, &dst, &cap, 2)) {
                     free(out);
-                    return strdup("");
+                    return gnuStrdup("");
                 }
                 i = close + 1;
                 continue;
@@ -11605,7 +11607,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
                  strcmp(tag_name, "tr") == 0)) {
                 if (!markdownTextAppendNewlines(&out, &dst, &cap, 2)) {
                     free(out);
-                    return strdup("");
+                    return gnuStrdup("");
                 }
                 i = close + 1;
                 continue;
@@ -11615,19 +11617,19 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
                 case MD_HTML_TAG_SPACED:
                     if (!markdownTextAppendChar(&out, &dst, &cap, ' ')) {
                         free(out);
-                        return strdup("");
+                        return gnuStrdup("");
                     }
                     break;
                 case MD_HTML_TAG_LINE:
                     if (!markdownTextAppendNewlines(&out, &dst, &cap, 1)) {
                         free(out);
-                        return strdup("");
+                        return gnuStrdup("");
                     }
                     break;
                 case MD_HTML_TAG_BLOCK:
                     if (!markdownTextAppendNewlines(&out, &dst, &cap, 2)) {
                         free(out);
-                        return strdup("");
+                        return gnuStrdup("");
                     }
                     break;
                 case MD_HTML_TAG_INLINE:
@@ -11643,7 +11645,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
             if (markdownHtmlDecodeEntity(html, &next, &decoded)) {
                 if (!markdownTextAppendChar(&out, &dst, &cap, decoded)) {
                     free(out);
-                    return strdup("");
+                    return gnuStrdup("");
                 }
                 i = next;
                 continue;
@@ -11656,7 +11658,7 @@ static char *markdownConvertHtmlToMarkdownish(const char *html) {
         }
         if (!markdownTextAppendChar(&out, &dst, &cap, ch)) {
             free(out);
-            return strdup("");
+            return gnuStrdup("");
         }
     }
 
@@ -13050,15 +13052,15 @@ static char *markdownResolveLinkTarget(const char *base, const char *href) {
         return NULL;
     }
     if (href[0] == '#') {
-        return base ? strdup(base) : NULL;
+        return base ? gnuStrdup(base) : NULL;
     }
     if (markdownLooksLikeUrl(href)) {
-        return strdup(href);
+        return gnuStrdup(href);
     }
     if (base && markdownIsRemoteTarget(base)) {
         const char *scheme_end = strstr(base, "://");
         if (!scheme_end) {
-            return strdup(href);
+            return gnuStrdup(href);
         }
         if (strncmp(href, "//", 2) == 0) {
             size_t scheme_len = (size_t)(scheme_end - base);
@@ -13115,7 +13117,7 @@ static char *markdownResolveLinkTarget(const char *base, const char *href) {
     }
 
     if (href[0] == '/') {
-        return strdup(href);
+        return gnuStrdup(href);
     }
 
     if (base && *base) {
@@ -13143,7 +13145,7 @@ static char *markdownResolveLinkTarget(const char *base, const char *href) {
         memcpy(combined + work_len, href, href_len + 1);
         return combined;
     }
-    return strdup(href);
+    return gnuStrdup(href);
 }
 
 static int markdownInteractiveSelectLink(const MarkdownLinkList *links, const char *source_label) {
@@ -13496,7 +13498,7 @@ static char *markdownExtractTitle(const char *path) {
     free(line);
     fclose(fp);
     if (!title) {
-        title = strdup("(untitled)");
+        title = gnuStrdup("(untitled)");
     }
     return title;
 }
@@ -13873,6 +13875,37 @@ static void smallclueCurlApplyCommonOptions(CURL *curl, const char *url) {
 #endif
 }
 
+/* The whole of a certificate file for --cacert or wget's --ca-certificate, or NULL with errno set. */
+static char *smallclueReadCaFile(const char *path, size_t *len_out) {
+    *len_out = 0;
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) return NULL;
+    size_t cap = 8192, len = 0;
+    char *buf = gnuAlloc(cap);
+    while (buf) {
+        if (len == cap) {
+            char *grown = cap < (64u << 20) ? realloc(buf, cap * 2) : NULL;
+            if (!grown) { free(buf); buf = NULL; errno = ENOMEM; break; }
+            buf = grown;
+            cap *= 2;
+        }
+        ssize_t n = read(fd, buf + len, cap - len);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            int e = errno; free(buf); buf = NULL; errno = e;
+            break;
+        }
+        if (n == 0) break;
+        len += (size_t)n;
+    }
+    if (!buf && errno == 0) errno = ENOMEM;
+    int e = errno;
+    close(fd);
+    errno = e;
+    if (buf) *len_out = len;
+    return buf;
+}
+
 /* Applies -X/-H/-d (method override, custom headers, POST body) onto a
  * CURL handle. Returns the built curl_slist (or NULL if no headers were
  * given) -- caller must curl_slist_free_all() it after curl_easy_perform. */
@@ -13904,6 +13937,12 @@ static struct curl_slist *smallclueCurlApplyRequestOptions(CURL *curl, const Sma
     if (reqOpts->insecureTls) {
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
         curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    }
+    if (reqOpts->caCert) {
+        /* Handed over as bytes, not a path: libcurl would open the path itself, past the app's
+         * path translation. libcurl keeps its own copy. */
+        struct curl_blob blob = {(void *)reqOpts->caCert, reqOpts->caCertLen, CURL_BLOB_COPY};
+        curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &blob);
     }
     if (reqOpts->noFollow) {
         curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
@@ -14403,7 +14442,7 @@ static char *smallclueYesNoPayload(int argc, char **argv, const char *fallback) 
         fallback = "";
     }
     if (argc <= 1) {
-        return strdup(fallback);
+        return gnuStrdup(fallback);
     }
     size_t total = 0;
     for (int i = 1; i < argc; ++i) {
@@ -14593,7 +14632,7 @@ static int smallclueVersionCommand(int argc, char **argv) {
     const char *fallback = NULL;
 #endif
     if (!version && fallback) {
-        version = strdup(fallback);
+        version = gnuStrdup(fallback);
     }
     // AOK-Workstation compiles this in and has no PROGRAM_VERSION, so `version` had
     // nothing to report and said "unknown". Its own build string is the right
@@ -17289,7 +17328,7 @@ static int smallclueDfCommand(int argc, char **argv) {
             char cell[PATH_MAX + 32];
             smallclueDfFormatCell(&stats, order[f], path, path_count > 0, human,
                                   cell, sizeof cell);
-            cells[f] = strdup(cell);
+            cells[f] = gnuStrdup(cell);
         }
         rows[rowCount++] = cells;
     }
@@ -18857,7 +18896,7 @@ static bool smallclueCurlAppend(char **buf, size_t *len, const char *add, size_t
 static char *smallclueCurlDataValue(const char *value, bool binary, bool raw, size_t *lenOut) {
     if (raw || value[0] != '@') {
         *lenOut = strlen(value);
-        return strdup(value);
+        return gnuStrdup(value);
     }
     FILE *f = strcmp(value + 1, "-") == 0 ? stdin : fopen(value + 1, "rb");
     if (!f) {
@@ -18882,7 +18921,7 @@ static char *smallclueCurlDataValue(const char *value, bool binary, bool raw, si
         fclose(f);
     }
     if (!buf) {
-        buf = strdup("");
+        buf = gnuStrdup("");
     }
     *lenOut = len;
     return buf;
@@ -18898,6 +18937,8 @@ static int smallclueCurlCommand(int argc, char **argv) {
     size_t postDataLen = 0;
     const char *userpwd = NULL;
     bool insecureTls = false;
+    char *caCert = NULL;
+    size_t caCertLen = 0;
     bool getMode = false;
     int retries = 0;
     char *referer = NULL;
@@ -18930,7 +18971,7 @@ static int smallclueCurlCommand(int argc, char **argv) {
                 "output", "request", "header", "data", "data-raw", "data-binary",
                 "data-ascii", "user", "user-agent", "referer", "write-out",
                 "dump-header", "max-time", "connect-timeout", "retry", "url",
-                "retry-delay", "retry-max-time", "max-redirs", NULL
+                "retry-delay", "retry-max-time", "max-redirs", "cacert", NULL
             };
             bool needs = false;
             for (int k = 0; takesValue[k]; k++) {
@@ -18953,6 +18994,15 @@ static int smallclueCurlCommand(int argc, char **argv) {
             else if (!strcmp(name, "silent")) reqOpts.silent = true;
             else if (!strcmp(name, "show-error")) reqOpts.showError = true;
             else if (!strcmp(name, "insecure")) insecureTls = true;
+            else if (!strcmp(name, "cacert")) {
+                free(caCert);
+                caCert = smallclueReadCaFile(value, &caCertLen);
+                if (!caCert) {
+                    /* curl's own words and code for a CA file it cannot use. */
+                    fprintf(stderr, "curl: (77) error setting certificate file: %s\n", value);
+                    CURL_FAIL(77);
+                }
+            }
             else if (!strcmp(name, "get")) getMode = true;
             else if (!strcmp(name, "request")) method = value;
             else if (!strcmp(name, "user")) userpwd = value;
@@ -19098,6 +19148,8 @@ add_header_long:
     reqOpts.postData = getMode ? NULL : postData;
     reqOpts.userpwd = userpwd;
     reqOpts.insecureTls = insecureTls;
+    reqOpts.caCert = caCert;
+    reqOpts.caCertLen = caCertLen;
 
     for (int u = 0; u < urlCount; ++u) {
         const char *url = urls[u];
@@ -19140,6 +19192,7 @@ done:
     free(headers);
     free(postData);
     free(referer);
+    free(caCert);
     return status;
 }
 
@@ -19153,6 +19206,8 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
     const char *wgetUser = NULL;
     const char *wgetPassword = NULL;
     bool insecureTls = false;
+    char *caCert = NULL;
+    size_t caCertLen = 0;
     bool wgetQuiet = false;
     bool wgetSpider = false;
     bool wgetServerResponse = false;
@@ -19176,7 +19231,7 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
     char **args = (char **)calloc((size_t)(argc > 0 ? argc : 0) * 2 + 1, sizeof(*args));
     if (!args) {
         fprintf(stderr, "wget: out of memory\n");
-        return 1;
+        do { free(caCert); return 1; } while (0);
     }
     if (argc > 0) {
         args[nargs++] = argv[0];
@@ -19191,7 +19246,7 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
                     free(headers);
                     free(postData);
                     free(args);
-                    return 1;
+                    do { free(caCert); return 1; } while (0);
                 }
                 headers = resized;
             }
@@ -19200,7 +19255,7 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
         }
         if (strncmp(argv[i], "--post-data=", 12) == 0) {
             free(postData);
-            postData = strdup(argv[i] + 12);
+            postData = gnuStrdup(argv[i] + 12);
             continue;
         }
         if (strncmp(argv[i], "--method=", 9) == 0) {
@@ -19217,6 +19272,15 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
         }
         if (strcmp(argv[i], "--no-check-certificate") == 0) {
             insecureTls = true;
+            continue;
+        }
+        if (strncmp(argv[i], "--ca-certificate=", 17) == 0) {
+            free(caCert);
+            caCert = smallclueReadCaFile(argv[i] + 17, &caCertLen);
+            if (!caCert) {
+                fprintf(stderr, "wget: cannot read the certificates in '%s': %s\n", argv[i] + 17, strerror(errno));
+                do { free(caCert); return 1; } while (0);
+            }
             continue;
         }
         /* Quietness and resumption, which this wget has no output or partial
@@ -19311,7 +19375,7 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
                     free(headers);
                     free(postData);
                     free(args);
-                    return 2;
+                    do { free(caCert); return 2; } while (0);
                 }
                 connectTimeout = readTimeout = (long)(secs + 0.999);
                 break;
@@ -19324,7 +19388,7 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
                     free(headers);
                     free(postData);
                     free(args);
-                    return 2;
+                    do { free(caCert); return 2; } while (0);
                 }
                 /* 0 is "for ever" to wget. */
                 tries = (n == 0 || n > INT_MAX) ? INT_MAX : (int)n;
@@ -19352,7 +19416,7 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
                 free(headers);
                 free(postData);
                 free(args);
-                return 2;
+                do { free(caCert); return 2; } while (0);
         }
     }
     if (optind >= nargs) {
@@ -19360,14 +19424,14 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
         free(headers);
         free(postData);
         free(args);
-        return 1;
+        do { free(caCert); return 1; } while (0);
     }
     if (output_path && (nargs - optind) != 1) {
         fprintf(stderr, "wget: -O is only supported with a single URL\n");
         free(headers);
         free(postData);
         free(args);
-        return 1;
+        do { free(caCert); return 1; } while (0);
     }
 
     SmallclueHttpRequestOptions reqOpts;
@@ -19378,6 +19442,8 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
     reqOpts.postData = postData;
     reqOpts.userpwd = wgetUser ? userpwdBuf : NULL;
     reqOpts.insecureTls = insecureTls;
+    reqOpts.caCert = caCert;
+    reqOpts.caCertLen = caCertLen;
     reqOpts.userAgent = userAgent;
     reqOpts.connectTimeout = connectTimeout;
     reqOpts.idleTimeout = readTimeout;
@@ -19402,7 +19468,7 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
             free(headers);
             free(postData);
             free(args);
-            return 3;
+            do { free(caCert); return 3; } while (0);
         }
     }
     if (prefixDir && *prefixDir && !output_path && !wgetSpider) {
@@ -19495,7 +19561,7 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
     free(headers);
     free(postData);
     free(args);
-    return status;
+    do { free(caCert); return status; } while (0);
 }
 
 static int smallclueWgetCommand(int argc, char **argv) {
@@ -22279,7 +22345,7 @@ static int smallclueMountCommand(int argc, char **argv) {
                         strcat(options, optarg);
                     }
                 } else {
-                    options = strdup(optarg);
+                    options = gnuStrdup(optarg);
                 }
                 break;
             default:
@@ -22315,7 +22381,7 @@ static int smallclueMountCommand(int argc, char **argv) {
         /* The app's mount table, the one /proc/mounts lists, in util-linux's form. */
         size_t mount_count = pathTruncateMountTable(NULL, 0);
         PathTruncateMountEntry *entries =
-            (PathTruncateMountEntry *)calloc(mount_count ? mount_count : 1, sizeof(PathTruncateMountEntry));
+            (PathTruncateMountEntry *)gnuCalloc(mount_count ? mount_count : 1, sizeof(PathTruncateMountEntry));
         if (!entries) {
             free(options);
             fprintf(stderr, "mount: out of memory\n");
@@ -22652,10 +22718,10 @@ static char *smallclueSearchPath(const char *name) {
     char display[PATH_MAX];
     if (pathTruncateStrip(resolved, display, sizeof(display)) &&
         strcmp(display, resolved) != 0) {
-        return strdup(display);
+        return gnuStrdup(display);
     }
 #endif
-    return strdup(resolved);
+    return gnuStrdup(resolved);
 }
 
 static int smallclueWhichCommand(int argc, char **argv) {
@@ -23130,7 +23196,7 @@ static int smallclueRsyncAddPattern(char ***patterns,
         *patterns = resized;
         *capacity = next_capacity;
     }
-    (*patterns)[*count] = strdup(value);
+    (*patterns)[*count] = gnuStrdup(value);
     if (!(*patterns)[*count]) {
         return -1;
     }
@@ -23722,7 +23788,7 @@ static char *smallclueRsyncBuildRemoteSourceArg(const char *arg, bool recursive)
         return NULL;
     }
     if (!recursive || !smallclueRsyncHasTrailingSlash(arg)) {
-        return strdup(arg);
+        return gnuStrdup(arg);
     }
 
     size_t len = strlen(arg);
@@ -23735,7 +23801,7 @@ static char *smallclueRsyncBuildRemoteSourceArg(const char *arg, bool recursive)
         already_dot = true;
     }
     if (already_dot) {
-        return strdup(arg);
+        return gnuStrdup(arg);
     }
 
     size_t out_len = len + 2; /* "/." */

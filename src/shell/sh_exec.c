@@ -2,6 +2,7 @@
  * flow, functions, jobs, traps. */
 
 #include "sh_interp.h"
+#include "../gnu_util.h"
 #include "parser.h"
 
 #include <errno.h>
@@ -105,7 +106,7 @@ static ShJob *jobAdd(ShInterp *interp, pid_t pgid, pid_t *pids, size_t count,
     job->pid_count = count;
     job->pids_left = count;
     job->state = SH_JOB_RUNNING;
-    job->command = command ? strdup(command) : strdup("");
+    job->command = command ? gnuStrdup(command) : gnuStrdup("");
     job->next = interp->jobs;
     interp->jobs = job;
     return job;
@@ -573,7 +574,7 @@ static char *describeCommand(const ShellCommand *command) {
         }
         char *out = (char *)malloc(total + 1);
         if (!out) {
-            return strdup("job");
+            return gnuStrdup("job");
         }
         size_t pos = 0;
         for (size_t i = 0; i < words->count; ++i) {
@@ -590,7 +591,7 @@ static char *describeCommand(const ShellCommand *command) {
         out[pos] = '\0';
         return out;
     }
-    return strdup("job");
+    return gnuStrdup("job");
 }
 
 /* Run a command in a forked child and register it as a background job. */
@@ -845,8 +846,8 @@ static int runPipeline(ShInterp *interp, const ShellPipeline *pipeline, const Sh
         status = shRunCommand(interp, pipeline->commands[0]);
     } else {
         size_t n = pipeline->command_count;
-        pid_t *pids = (pid_t *)calloc(n, sizeof(pid_t));
-        int *statuses = (int *)calloc(n, sizeof(int));
+        pid_t *pids = (pid_t *)gnuCalloc(n, sizeof(pid_t));
+        int *statuses = (int *)gnuCalloc(n, sizeof(int));
         pid_t pgid = 0;
         int prev_read = -1;
 
@@ -996,7 +997,7 @@ static int runLoop(ShInterp *interp, const ShellCommand *command) {
         if (loop->for_values.count == 0) {
             /* `for x` iterates "$@" */
             for (int i = 0; i < interp->param_count; ++i) {
-                shFieldsPush(&values, strdup(interp->params[i]));
+                shFieldsPush(&values, gnuStrdup(interp->params[i]));
             }
         } else {
             for (size_t i = 0; i < loop->for_values.count; ++i) {
@@ -1133,7 +1134,7 @@ static void xtrace(ShInterp *interp, char **argv, size_t argc, char **assigns, s
 /* Search PATH for an executable. Returns malloc'd path or NULL. */
 static char *pathSearch(ShInterp *interp, const char *name) {
     if (strchr(name, '/')) {
-        return strdup(name);
+        return gnuStrdup(name);
     }
     const char *path = shVarGet(interp, "PATH");
     if (!path) {
@@ -1152,7 +1153,7 @@ static char *pathSearch(ShInterp *interp, const char *name) {
         if (access(candidate, X_OK) == 0) {
             struct stat st;
             if (stat(candidate, &st) == 0 && S_ISREG(st.st_mode)) {
-                return strdup(candidate);
+                return gnuStrdup(candidate);
             }
         }
         if (!colon) {
@@ -1251,7 +1252,7 @@ static int runExternal(ShInterp *interp, char **argv, size_t argc,
     grabTerminal(interp);
     if (WIFSTOPPED(wstatus)) {
         /* Foreground job stopped: register it. */
-        char *desc = strdup(argv[0]);
+        char *desc = gnuStrdup(argv[0]);
         ShJob *job = jobAdd(interp, pid, &pid, 1, desc);
         free(desc);
         if (job) {
@@ -1278,9 +1279,9 @@ static int callFunction(ShInterp *interp, ShFunction *fn, char **argv, size_t ar
     int old_count = interp->param_count;
 
     interp->param_count = (int)(argc - 1);
-    interp->params = (char **)calloc(argc > 1 ? argc - 1 : 1, sizeof(char *));
+    interp->params = (char **)gnuCalloc(argc > 1 ? argc - 1 : 1, sizeof(char *));
     for (size_t i = 1; i < argc; ++i) {
-        interp->params[i - 1] = strdup(argv[i]);
+        interp->params[i - 1] = gnuStrdup(argv[i]);
     }
 
     shPushLocalScope(interp);
@@ -1330,7 +1331,7 @@ static int runSimpleCommand(ShInterp *interp, const ShellCommand *command) {
             if (!eq) {
                 in_assignments = false;
             } else {
-                char *name = strndup(text, (size_t)(eq - text));
+                char *name = gnuStrndup(text, (size_t)(eq - text));
                 /* Value: expand without splitting. Build a fake word. */
                 ShellWord value_word = *word;
                 value_word.text = (char *)(eq + 1);
@@ -1426,12 +1427,12 @@ static int runSimpleCommand(ShInterp *interp, const ShellCommand *command) {
         char **prev_values = NULL;
         bool *had_prev = NULL;
         if (assign_count > 0 && !builtin->special) {
-            prev_values = (char **)calloc(assign_count, sizeof(char *));
-            had_prev = (bool *)calloc(assign_count, sizeof(bool));
+            prev_values = (char **)gnuCalloc(assign_count, sizeof(char *));
+            had_prev = (bool *)gnuCalloc(assign_count, sizeof(bool));
             for (size_t i = 0; i < assign_count; ++i) {
                 const char *old = shVarGet(interp, assign_names[i]);
                 had_prev[i] = old != NULL;
-                prev_values[i] = old ? strdup(old) : NULL;
+                prev_values[i] = old ? gnuStrdup(old) : NULL;
             }
         }
         for (size_t i = 0; i < assign_count; ++i) {
@@ -1581,7 +1582,7 @@ int shCommandSubstitution(ShInterp *interp, const char *source, char **out) {
     close(pipefd[1]);
 
     size_t cap = 4096, len = 0;
-    char *buf = (char *)malloc(cap);
+    char *buf = (char *)gnuAlloc(cap);
     for (;;) {
         if (len + 4096 > cap) {
             cap *= 2;

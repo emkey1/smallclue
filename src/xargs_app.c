@@ -225,7 +225,7 @@ static void xargsExec(Xargs *x, XargsKids *kids) {
     size_t slot = kids->n;
     if (x->slotVar) {
         const char *old = getenv(x->slotVar);
-        oldSlot = old ? strdup(old) : NULL;
+        oldSlot = old ? gnuStrdup(old) : NULL;
         char num[32];
         snprintf(num, sizeof(num), "%zu", slot);
         setenv(x->slotVar, num, 1);
@@ -268,7 +268,7 @@ static void xargsExec(Xargs *x, XargsKids *kids) {
         kids->cap = cap;
     }
     kids->v[kids->n].pid = pid;
-    kids->v[kids->n].name = strdup(x->argv[0]);
+    kids->v[kids->n].name = gnuStrdup(x->argv[0]);
     kids->n++;
     if (x->maxProcs == 1) xargsWaitFor(x, kids->v, &kids->n, 0);
 }
@@ -457,7 +457,7 @@ static bool xargsReadString(Xargs *x, XargsKids *kids) {
 
 static char *xargsReplaceAll(const char *s, const char *pat, const char *val) {
     size_t pl = strlen(pat), vl = strlen(val), n = 0;
-    if (pl == 0) return strdup(s);
+    if (pl == 0) return gnuStrdup(s);
     for (const char *p = s; (p = strstr(p, pat)); p += pl) n++;
     char *out = (char *)malloc(strlen(s) + n * vl + 1), *o = out;
     if (!out) return NULL;
@@ -654,7 +654,7 @@ static int xargsApply(Xargs *x, char c, const char *val, const char **argFile, b
 }
 
 int smallclueXargsCommand(int argc, char **argv) {
-    Xargs *x = (Xargs *)calloc(1, sizeof(Xargs));
+    Xargs *x = (Xargs *)gnuCalloc(1, sizeof(Xargs));
     XargsKids kids = {NULL, 0, 0};
     const char *argFile = NULL;
     bool showLimits = false;

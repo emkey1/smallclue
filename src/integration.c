@@ -163,7 +163,7 @@ static Value smallclueInvokeBuiltin(VM *vm, int arg_count, Value *args, const ch
     }
     for (int i = arg_start; ok && i < arg_count; ++i) {
         argv[(i - arg_start) + 1] = smallclueDuplicateArg(&args[i]);
-        if (!argv[i + 1]) {
+        if (!argv[(i - arg_start) + 1]) {
             ok = false;
         }
     }

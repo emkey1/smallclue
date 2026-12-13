@@ -100,7 +100,7 @@ static char *cpBase(const char *path) {
     while (len > 1 && path[len - 1] == '/') len--;
     size_t start = len;
     while (start > 0 && path[start - 1] != '/') start--;
-    return strndup(path + start, len - start);
+    return gnuStrndup(path + start, len - start);
 }
 
 static bool cpYes(const char *prog, const char *question, const char *path) {
@@ -269,7 +269,7 @@ static bool cpDir(Cp *c, const char *srcDisp, const char *src, const char *dstDi
                 names = v;
             }
             names[n].ino = de->d_ino;
-            names[n++].name = strdup(de->d_name);
+            names[n++].name = gnuStrdup(de->d_name);
         }
         closedir(d);
         qsort(names, n, sizeof(CpEntry), cpByInode);
@@ -462,7 +462,7 @@ static bool cpCopy(Cp *c, const char *srcDisp, const char *src, const char *dstD
             if (c->nlinks < c->clinks) {
                 c->links[c->nlinks].dev = st.st_dev;
                 c->links[c->nlinks].ino = st.st_ino;
-                c->links[c->nlinks].dst = strdup(dst);
+                c->links[c->nlinks].dst = gnuStrdup(dst);
                 c->nlinks++;
             }
         }
@@ -500,7 +500,7 @@ static bool cpRemoveTree(Cp *c, const char *disp, const char *path, bool verbose
                     names = v;
                 }
                 names[n].ino = de->d_ino;
-                names[n++].name = strdup(de->d_name);
+                names[n++].name = gnuStrdup(de->d_name);
             }
             closedir(d);
             qsort(names, n, sizeof(CpEntry), cpByInode);
@@ -968,21 +968,21 @@ static int cpMain(int argc, char **argv, bool mv) {
         const char *src = ops[k];
         char *dst;
         if (!dir) {
-            dst = strdup(ops[nops - 1]);
+            dst = gnuStrdup(ops[nops - 1]);
         } else if (c.parents) {
             const char *rel = src;
             while (*rel == '/') rel++;
             dst = gnuPathJoin(dir, rel);
             /* Make the leading directories, copying their modes. */
             if (dst) {
-                char *walk = strdup(rel);
+                char *walk = gnuStrdup(rel);
                 char *slash = walk;
                 while (walk && (slash = strchr(slash, '/'))) {
                     *slash = '\0';
                     char *sd = gnuPathJoin(dir, walk);
                     struct stat ps, ds;
                     if (sd && stat(sd, &ds) != 0) {
-                        char *srcPart = strndup(src, (size_t)(rel - src) + strlen(walk));
+                        char *srcPart = gnuStrndup(src, (size_t)(rel - src) + strlen(walk));
                         mode_t mode = srcPart && stat(srcPart, &ps) == 0 ? (ps.st_mode & 07777) : 0777;
                         if (mkdir(sd, mode | 0700) == 0) {
                             /* GNU prints these two unquoted. */

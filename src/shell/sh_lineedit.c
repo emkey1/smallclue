@@ -3,6 +3,7 @@
  * tab completion. Falls back to a plain read loop on non-ttys. */
 
 #include "sh_interp.h"
+#include "../gnu_util.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -215,7 +216,7 @@ static void loadHistoryEntry(EditState *st, int index) {
     }
     if (st->history_index == gHistoryCount && index != gHistoryCount) {
         free(st->saved_live);
-        st->saved_live = strndup(st->buf, st->len);
+        st->saved_live = gnuStrndup(st->buf, st->len);
     }
     const char *entry;
     if (index == gHistoryCount) {
@@ -242,7 +243,7 @@ static void tabComplete(EditState *st) {
         start--;
     }
     size_t tlen = st->cursor - start;
-    char *token = strndup(st->buf + start, tlen);
+    char *token = gnuStrndup(st->buf + start, tlen);
     bool first_word = true;
     for (size_t i = 0; i < start; ++i) {
         if (!strchr(" \t", st->buf[i])) {
@@ -554,7 +555,7 @@ char *shReadLineInteractive(ShInterp *interp, const char *prompt) {
         return NULL;
     }
     if (!st.buf) {
-        return strdup("");
+        return gnuStrdup("");
     }
     st.buf[st.len] = '\0';
     result = st.buf;

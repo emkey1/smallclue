@@ -1,6 +1,7 @@
 /* Interpreter state: variables, scopes, functions, fields. */
 
 #include "sh_interp.h"
+#include "../gnu_util.h"
 
 #include <signal.h>
 #include <stdio.h>
@@ -60,7 +61,7 @@ int shVarSet(ShInterp *interp, const char *name, const char *value, bool exporte
             fprintf(stderr, "sh: %s: readonly variable\n", name);
             return 1;
         }
-        char *copy = value ? strdup(value) : NULL;
+        char *copy = value ? gnuStrdup(value) : NULL;
         free(v->value);
         v->value = copy;
         if (exported || interp->opt_allexport) {
@@ -72,8 +73,8 @@ int shVarSet(ShInterp *interp, const char *name, const char *value, bool exporte
     if (!v) {
         return 1;
     }
-    v->name = strdup(name);
-    v->value = value ? strdup(value) : NULL;
+    v->name = gnuStrdup(name);
+    v->value = value ? gnuStrdup(value) : NULL;
     v->exported = exported || interp->opt_allexport;
     v->next = interp->vars;
     interp->vars = v;
@@ -116,7 +117,7 @@ void shVarExport(ShInterp *interp, const char *name, const char *value_or_null) 
             fprintf(stderr, "sh: %s: readonly variable\n", name);
             return;
         }
-        char *copy = strdup(value_or_null);
+        char *copy = gnuStrdup(value_or_null);
         free(v->value);
         v->value = copy;
     }
@@ -129,7 +130,7 @@ void shVarMakeReadOnly(ShInterp *interp, const char *name, const char *value_or_
         shVarSet(interp, name, value_or_null ? value_or_null : "", false);
         v = shVarFind(interp, name);
     } else if (value_or_null && !v->read_only) {
-        char *copy = strdup(value_or_null);
+        char *copy = gnuStrdup(value_or_null);
         free(v->value);
         v->value = copy;
     }
@@ -190,11 +191,11 @@ void shVarMarkLocal(ShInterp *interp, const char *name) {
     if (!save) {
         return;
     }
-    save->name = strdup(name);
+    save->name = gnuStrdup(name);
     ShVar *v = shVarFind(interp, name);
     if (v) {
         save->had_var = true;
-        save->saved_value = v->value ? strdup(v->value) : NULL;
+        save->saved_value = v->value ? gnuStrdup(v->value) : NULL;
         save->was_exported = v->exported;
         save->was_read_only = v->read_only;
     }
@@ -279,7 +280,7 @@ int shFuncDefine(ShInterp *interp, const char *name, const ShellProgram *body) {
         shellFreeProgram(copy);
         return 1;
     }
-    f->name = strdup(name);
+    f->name = gnuStrdup(name);
     f->body = copy;
     f->next = interp->functions;
     interp->functions = f;
@@ -313,9 +314,9 @@ ShInterp *shInterpCreate(void) {
     interp->next_job_id = 1;
     interp->tty_fd = -1;
     interp->trap_count = NSIG;
-    interp->traps = (char **)calloc((size_t)NSIG, sizeof(char *));
+    interp->traps = (char **)gnuCalloc((size_t)NSIG, sizeof(char *));
     interp->pending_signals =
-        (volatile sig_atomic_t *)calloc((size_t)NSIG, sizeof(sig_atomic_t));
+        (volatile sig_atomic_t *)gnuCalloc((size_t)NSIG, sizeof(sig_atomic_t));
 
     /* Seed shell variables from the process environment. */
     for (char **e = environ; e && *e; ++e) {

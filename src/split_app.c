@@ -92,7 +92,7 @@ static bool splitNextName(Split *s) {
         return false;
     widen: {
             size_t bl = strlen(s->base);
-            char *nb = (char *)malloc(bl + 2);
+            char *nb = (char *)gnuAlloc(bl + 2);
             memcpy(nb, s->base, bl);
             nb[bl] = s->alphabet[s->idx[0]];
             nb[bl + 1] = '\0';
@@ -100,14 +100,14 @@ static bool splitNextName(Split *s) {
             s->base = nb;
             s->suffixLength++;
             free(s->idx);
-            s->idx = (int *)calloc((size_t)s->suffixLength, sizeof(int));
+            s->idx = (int *)gnuCalloc((size_t)s->suffixLength, sizeof(int));
         }
     }
 build:
     s->started = true;
     size_t bl = strlen(s->base), al = s->addsuf ? strlen(s->addsuf) : 0;
     free(s->name);
-    s->name = (char *)malloc(bl + (size_t)s->suffixLength + al + 1);
+    s->name = (char *)gnuAlloc(bl + (size_t)s->suffixLength + al + 1);
     memcpy(s->name, s->base, bl);
     for (int i = 0; i < s->suffixLength; i++) s->name[bl + i] = s->alphabet[s->idx[i]];
     memcpy(s->name + bl + s->suffixLength, s->addsuf ? s->addsuf : "", al + 1);
@@ -190,7 +190,7 @@ static bool splitWrite(Split *s, const char *b, size_t n) {
 static bool splitReadAll(Split *s, FILE *in, char **out, size_t *len) {
     char q[4096];
     size_t cap = 65536, n = 0;
-    char *b = (char *)malloc(cap);
+    char *b = (char *)gnuAlloc(cap);
     size_t r;
     while (b && (r = fread(b + n, 1, cap - n, in)) > 0) {
         n += r;
@@ -392,8 +392,8 @@ int smallclueSplitCommand(int argc, char **argv) {
             s.suffixLength = need;
         }
     }
-    s.base = strdup(s.prefix);
-    s.idx = (int *)calloc((size_t)s.suffixLength + 1, sizeof(int));
+    s.base = gnuStrdup(s.prefix);
+    s.idx = (int *)gnuCalloc((size_t)s.suffixLength + 1, sizeof(int));
     if (numStart) {
         size_t sl = strlen(numStart);
         for (size_t i = 0; i < sl; i++)
@@ -502,15 +502,15 @@ int smallclueSplitCommand(int argc, char **argv) {
         if (type == SPLIT_RR) {
             /* lines dealt round the files */
             char **names = NULL;
-            int *fds = (int *)malloc((size_t)n * sizeof(int));
-            FILE **pipes = (FILE **)calloc((size_t)n, sizeof(FILE *));
-            names = (char **)calloc((size_t)n, sizeof(char *));
+            int *fds = (int *)gnuAlloc((size_t)n * sizeof(int));
+            FILE **pipes = (FILE **)gnuCalloc((size_t)n, sizeof(FILE *));
+            names = (char **)gnuCalloc((size_t)n, sizeof(char *));
             if (!chunkK) {
                 for (intmax_t k = 0; k < n; k++) {
                     if (!splitOpen(&s)) goto fail;
                     fds[k] = s.outFd;
                     pipes[k] = s.outPipe;
-                    names[k] = strdup(s.name);
+                    names[k] = gnuStrdup(s.name);
                     s.outFd = -1;
                     s.outPipe = NULL;
                 }
@@ -526,7 +526,7 @@ int smallclueSplitCommand(int argc, char **argv) {
                     s.outFd = fds[k];
                     s.outPipe = pipes[k];
                     free(s.name);
-                    s.name = strdup(names[k]);
+                    s.name = gnuStrdup(names[k]);
                     if (!splitWrite(&s, data + p, take)) goto fail;
                 }
                 p += take;

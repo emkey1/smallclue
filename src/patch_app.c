@@ -15,6 +15,7 @@
  */
 
 #include "patch_app.h"
+#include "gnu_util.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -127,7 +128,7 @@ static char *patchStripPath(const char *path, int stripCount) {
         if (!slash) break;
         p = slash + 1;
     }
-    return strdup(p);
+    return gnuStrdup(p);
 }
 
 /* Parses "--- path\t(optional stuff)" / "+++ path..." header text (the

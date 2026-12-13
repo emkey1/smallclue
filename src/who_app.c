@@ -8,6 +8,7 @@
  * coreutils' does (`who /var/log/wtmp` lists every login there). */
 
 #include "who_app.h"
+#include "gnu_util.h"
 #include "utmp_rec.h"
 
 #include <stdbool.h>
@@ -171,7 +172,7 @@ int smallclueUsersCommand(int argc, char **argv) {
         free(recs);
         return 0;
     }
-    char **names = calloc((size_t) n, sizeof(*names));
+    char **names = gnuCalloc((size_t) n, sizeof(*names));
     int count = 0;
     for (int i = 0; names && i < n; i++) {
         if (isLogin(&recs[i]))

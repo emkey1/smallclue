@@ -13,6 +13,7 @@
  */
 
 #include "tput_app.h"
+#include "gnu_util.h"
 #include "stty_app.h"
 
 #include <ctype.h>
@@ -139,7 +140,7 @@ static unsigned char *tputReadFile(const char *path, size_t *sizeOut) {
         return NULL;
     }
     size_t cap = 8192, len = 0;
-    unsigned char *buf = malloc(cap);
+    unsigned char *buf = gnuAlloc(cap);
     while (buf) {
         if (len == cap) {
             if (cap >= (1u << 20)) {
@@ -196,7 +197,7 @@ static bool tputParse(unsigned char *data, size_t size, TputEntry *e) {
     if (at + (size_t)nameSize > size) {
         return false;
     }
-    e->names = strndup((const char *)data + at, (size_t)nameSize);
+    e->names = gnuStrndup((const char *)data + at, (size_t)nameSize);
     at += (size_t)nameSize;
     for (int i = 0; i < boolCount; i++, at++) {
         if (at >= size) {
@@ -500,7 +501,7 @@ static bool tputLoad(const char *term, TputEntry *e) {
     };
     const char *dirs = getenv("TERMINFO_DIRS");
     if (dirs && *dirs) {
-        char *copy = strdup(dirs);
+        char *copy = gnuStrdup(dirs);
         for (char *p = copy, *next; p; p = next) {
             next = strchr(p, ':');
             if (next) {

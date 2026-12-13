@@ -116,7 +116,7 @@ static size_t trUnescape(const char *s, unsigned char *val, bool *esc) {
 
 static bool trParse(const char *spec, TrSet *set) {
     size_t slen = strlen(spec);
-    unsigned char *val = (unsigned char *)malloc(slen + 1);
+    unsigned char *val = (unsigned char *)gnuAlloc(slen + 1);
     bool *esc = (bool *)malloc((slen + 1) * sizeof(bool));
     set->v = (TrElem *)calloc(slen + 1, sizeof(TrElem));
     set->n = 0;

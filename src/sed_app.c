@@ -29,6 +29,7 @@
 #define _GNU_SOURCE /* realpath, strndup under a strict -std= */
 #endif
 #include "sed_app.h"
+#include "gnu_util.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -679,7 +680,7 @@ static char *sedReadToEol(SedParser *p) {
     sedSkipSpace(p);
     size_t start = p->pos;
     while (p->pos < p->len && p->s[p->pos] != '\n') p->pos++;
-    char *s = strndup(p->s + start, p->pos - start);
+    char *s = gnuStrndup(p->s + start, p->pos - start);
     if (p->pos < p->len) p->pos++;
     return s;
 }
@@ -701,7 +702,7 @@ static char *sedReadLabel(SedParser *p) {
     while (p->pos < p->len && p->s[p->pos] != '\n' && p->s[p->pos] != ';') p->pos++;
     size_t end = p->pos;
     while (end > start && (p->s[end - 1] == ' ' || p->s[end - 1] == '\t')) end--;
-    char *s = strndup(p->s + start, end - start);
+    char *s = gnuStrndup(p->s + start, end - start);
     if (p->pos < p->len) p->pos++;
     return s;
 }
@@ -754,7 +755,7 @@ static int sedFindOutput(SedParser *p, const char *name) {
     }
     SedOutput *o = (SedOutput *)calloc(1, sizeof(*o));
     if (!o) return -1;
-    o->name = strdup(name);
+    o->name = gnuStrdup(name);
     if (strcmp(name, "/dev/stdout") == 0) {
         o->fp = NULL; /* resolved to the run's stdout at execution */
     } else if (strcmp(name, "/dev/stderr") == 0) {
@@ -789,7 +790,7 @@ static int sedFindRFile(SedProgram *prog, const char *name) {
     SedReadFile *n = (SedReadFile *)realloc(prog->rfiles, (prog->nrfiles + 1) * sizeof(*n));
     if (!n) return -1;
     prog->rfiles = n;
-    prog->rfiles[prog->nrfiles].name = strdup(name);
+    prog->rfiles[prog->nrfiles].name = gnuStrdup(name);
     prog->rfiles[prog->nrfiles].fp = NULL;
     prog->rfiles[prog->nrfiles].eof = false;
     return (int)prog->nrfiles++;
@@ -805,7 +806,7 @@ static bool sedAddPart(SedCmd *cmd, SedReplPart part) {
 
 static void sedFlushLiteral(SedCmd *cmd, SedBuf *lit) {
     if (lit->len == 0) return;
-    SedReplPart part = {SED_R_LIT, strndup(lit->data, lit->len), lit->len, 0, SED_CASE_NONE};
+    SedReplPart part = {SED_R_LIT, gnuStrndup(lit->data, lit->len), lit->len, 0, SED_CASE_NONE};
     sedAddPart(cmd, part);
     lit->len = 0;
 }
@@ -1759,9 +1760,9 @@ static void sedRunStream(SedRun *r) {
 
 static char *sedDirName(const char *path) {
     const char *slash = strrchr(path, '/');
-    if (!slash) return strdup(".");
-    if (slash == path) return strdup("/");
-    return strndup(path, (size_t)(slash - path));
+    if (!slash) return gnuStrdup(".");
+    if (slash == path) return gnuStrdup("/");
+    return gnuStrndup(path, (size_t)(slash - path));
 }
 
 static char *sedBackupName(const char *path, const char *suffix) {
@@ -1811,7 +1812,7 @@ static void sedEditInPlace(SedRun *r, const char *name, const char *suffix, bool
     }
     char *dir = sedDirName(target);
     size_t tlen = strlen(dir) + 16;
-    char *tmpPath = (char *)malloc(tlen);
+    char *tmpPath = (char *)gnuAlloc(tlen);
     snprintf(tmpPath, tlen, "%s/sedXXXXXX", dir);
     free(dir);
     int fd = mkstemp(tmpPath);
@@ -1926,7 +1927,7 @@ int smallclueSedCommand(int argc, char **argv) {
     bool nullData = false, unbuffered = false, posix = false, followLinks = false;
     const char *suffix = NULL;
     long lineWrap = 70;
-    char **files = (char **)calloc((size_t)argc + 1, sizeof(char *));
+    char **files = (char **)gnuCalloc((size_t)argc + 1, sizeof(char *));
     int nfiles = 0;
     int status = 0;
     bool endOfOptions = false;

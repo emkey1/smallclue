@@ -8,6 +8,7 @@
  */
 
 #include "awk_lexer.h"
+#include "awk_mem.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -56,7 +57,7 @@ void awkLexerInit(AwkLexer *lx, const char *src) {
 
 char *awkUnescape(const char *s) {
     size_t n = strlen(s);
-    char *out = (char *)malloc(n + 1), *o = out;
+    char *out = (char *)awkAlloc(n + 1), *o = out;
     while (*s) {
         if (*s != '\\' || !s[1]) { *o++ = *s++; continue; }
         char e = s[1];
@@ -212,7 +213,7 @@ AwkToken awkLexerNext(AwkLexer *lx) {
         size_t start = lx->pos;
         while (isalnum((unsigned char)peekc(lx, 0)) || peekc(lx, 0) == '_') lx->pos++;
         size_t idLen = lx->pos - start;
-        char *name = (char *)malloc(idLen + 1);
+        char *name = (char *)awkAlloc(idLen + 1);
         memcpy(name, lx->src + start, idLen);
         name[idLen] = '\0';
 
@@ -263,7 +264,7 @@ AwkToken awkLexerNext(AwkLexer *lx) {
             }
         }
         size_t numLen = lx->pos - start;
-        char *numStr = (char *)malloc(numLen + 1);
+        char *numStr = (char *)awkAlloc(numLen + 1);
         memcpy(numStr, lx->src + start, numLen);
         numStr[numLen] = '\0';
         tok.type = AWK_TOK_NUMBER;
@@ -285,7 +286,7 @@ AwkToken awkLexerNext(AwkLexer *lx) {
                 lx->pos++;
             }
         }
-        char *raw = strndup(lx->src + start, lx->pos - start);
+        char *raw = awkStrndup(lx->src + start, lx->pos - start);
         char *buf = awkUnescape(raw);
         free(raw);
         if (peekc(lx, 0) == '"') lx->pos++;
@@ -338,7 +339,7 @@ AwkToken awkLexerNext(AwkLexer *lx) {
             awkRunaway(lx, "regular expression", '/', buf);
         }
         tok.type = AWK_TOK_ERE;
-        tok.text = buf ? buf : strdup("");
+        tok.text = buf ? buf : awkStrdup("");
         awkSetSignificant(lx, AWK_TOK_ERE, 1);
         return tok;
     }

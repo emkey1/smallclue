@@ -1,6 +1,7 @@
 /* Shell builtins: POSIX special builtins plus the BusyBox ash regulars. */
 
 #include "sh_interp.h"
+#include "../gnu_util.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -135,7 +136,7 @@ static int builtinEcho(ShInterp *interp, int argc, char **argv) {
 /* Expand printf %b / \escapes in a string; returns malloc'd. */
 static char *printfUnescape(const char *s, bool *stop) {
     size_t len = strlen(s);
-    char *out = (char *)malloc(len + 1);
+    char *out = (char *)gnuAlloc(len + 1);
     size_t j = 0;
     for (size_t i = 0; i < len; ++i) {
         if (s[i] != '\\') {
@@ -696,7 +697,7 @@ static int builtinExport(ShInterp *interp, int argc, char **argv) {
         }
         char *eq = strchr(argv[i], '=');
         if (eq) {
-            char *name = strndup(argv[i], (size_t)(eq - argv[i]));
+            char *name = gnuStrndup(argv[i], (size_t)(eq - argv[i]));
             if (!isValidName(name)) {
                 fprintf(stderr, "export: %s: not a valid identifier\n", name);
                 status = 1;
@@ -735,7 +736,7 @@ static int builtinReadonly(ShInterp *interp, int argc, char **argv) {
         }
         char *eq = strchr(argv[i], '=');
         if (eq) {
-            char *name = strndup(argv[i], (size_t)(eq - argv[i]));
+            char *name = gnuStrndup(argv[i], (size_t)(eq - argv[i]));
             shVarMakeReadOnly(interp, name, eq + 1);
             free(name);
         } else {
@@ -782,7 +783,7 @@ static int builtinLocal(ShInterp *interp, int argc, char **argv) {
     for (int i = 1; i < argc; ++i) {
         char *eq = strchr(argv[i], '=');
         if (eq) {
-            char *name = strndup(argv[i], (size_t)(eq - argv[i]));
+            char *name = gnuStrndup(argv[i], (size_t)(eq - argv[i]));
             shVarMarkLocal(interp, name);
             shVarSet(interp, name, eq + 1, false);
             free(name);
@@ -840,9 +841,9 @@ static void setPositionalParams(ShInterp *interp, char **args, int count) {
         free(interp->params[i]);
     }
     free(interp->params);
-    interp->params = (char **)calloc(count > 0 ? (size_t)count : 1, sizeof(char *));
+    interp->params = (char **)gnuCalloc(count > 0 ? (size_t)count : 1, sizeof(char *));
     for (int i = 0; i < count; ++i) {
-        interp->params[i] = strdup(args[i]);
+        interp->params[i] = gnuStrdup(args[i]);
     }
     interp->param_count = count;
 }
@@ -1037,9 +1038,9 @@ static int builtinDot(ShInterp *interp, int argc, char **argv) {
     if (argc > 2) {
         old_params = interp->params;
         old_count = interp->param_count;
-        interp->params = (char **)calloc((size_t)(argc - 2), sizeof(char *));
+        interp->params = (char **)gnuCalloc((size_t)(argc - 2), sizeof(char *));
         for (int i = 2; i < argc; ++i) {
-            interp->params[i - 2] = strdup(argv[i]);
+            interp->params[i - 2] = gnuStrdup(argv[i]);
         }
         interp->param_count = argc - 2;
         swapped = true;
@@ -1381,7 +1382,7 @@ static int builtinTrap(ShInterp *interp, int argc, char **argv) {
                 signal(sig, SIG_DFL);
             }
         } else {
-            interp->traps[sig] = strdup(action);
+            interp->traps[sig] = gnuStrdup(action);
             if (sig > 0) {
                 if (action[0] == '\0') {
                     signal(sig, SIG_IGN);

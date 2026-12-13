@@ -140,8 +140,8 @@ static bool diffRead(Diff *d, const char *path, DiffFile *f) {
         f->binary = memchr(f->data, '\0', probe) != NULL;
     }
     size_t cap2 = 1024;
-    f->line = (const char **)malloc(cap2 * sizeof(char *));
-    f->len = (size_t *)malloc(cap2 * sizeof(size_t));
+    f->line = (const char **)gnuAlloc(cap2 * sizeof(char *));
+    f->len = (size_t *)gnuAlloc(cap2 * sizeof(size_t));
     size_t start = 0;
     for (size_t i = 0; i <= f->size; i++) {
         if (i == f->size || f->data[i] == '\n') {
@@ -364,10 +364,10 @@ static void diffCompareSeq(lin xoff, lin xlim, lin yoff, lin ylim, bool findMini
 static void diffDiscard(lin *const equivs[2], const lin n[2], lin maxClass, char *const changed[2], lin *undiscarded[2],
                         lin *realindex[2], lin nondiscarded[2], bool minimal) {
     lin *counts[2];
-    counts[0] = (lin *)calloc((size_t)maxClass + 1, sizeof(lin));
-    counts[1] = (lin *)calloc((size_t)maxClass + 1, sizeof(lin));
+    counts[0] = (lin *)gnuCalloc((size_t)maxClass + 1, sizeof(lin));
+    counts[1] = (lin *)gnuCalloc((size_t)maxClass + 1, sizeof(lin));
     char *discards[2];
-    discards[0] = (char *)calloc((size_t)(n[0] + n[1]) + 1, 1);
+    discards[0] = (char *)gnuCalloc((size_t)(n[0] + n[1]) + 1, 1);
     discards[1] = discards[0] + n[0];
     if (!counts[0] || !counts[1] || !discards[0]) {
         free(counts[0]);
@@ -502,8 +502,8 @@ static void diffShift(char *const changed[2], lin *const equivs[2], const lin n[
 /* The changes between a and b, forward order; NULL when identical. */
 static DiffChange *diffScript(Diff *d, DiffFile *a, DiffFile *b, DiffClasses *cls) {
     lin n0 = a->nlines, n1 = b->nlines;
-    lin *eq0 = (lin *)malloc(((size_t)n0 + 1) * sizeof(lin));
-    lin *eq1 = (lin *)malloc(((size_t)n1 + 1) * sizeof(lin));
+    lin *eq0 = (lin *)gnuAlloc(((size_t)n0 + 1) * sizeof(lin));
+    lin *eq1 = (lin *)gnuAlloc(((size_t)n1 + 1) * sizeof(lin));
     size_t maxLen = 0;
     for (lin i = 0; i < n0; i++) if (a->len[i] > maxLen) maxLen = a->len[i];
     for (lin i = 0; i < n1; i++) if (b->len[i] > maxLen) maxLen = b->len[i];
@@ -537,14 +537,14 @@ static DiffChange *diffScript(Diff *d, DiffFile *a, DiffFile *b, DiffClasses *cl
     suf = suf > horizon ? suf - horizon : 0;
 #undef DIFF_RAW_EQ
     lin m[2] = {n0 - pre - suf, n1 - pre - suf};
-    char *chMem = (char *)calloc((size_t)(m[0] + m[1]) + 4, 1);
+    char *chMem = (char *)gnuCalloc((size_t)(m[0] + m[1]) + 4, 1);
     char *changed[2] = {chMem + 1, chMem + m[0] + 3};
     lin *equivs[2] = {eq0 + pre, eq1 + pre};
     lin *und[2], *real[2], nondis[2];
-    und[0] = (lin *)malloc(((size_t)m[0] + 1) * sizeof(lin));
-    und[1] = (lin *)malloc(((size_t)m[1] + 1) * sizeof(lin));
-    real[0] = (lin *)malloc(((size_t)m[0] + 1) * sizeof(lin));
-    real[1] = (lin *)malloc(((size_t)m[1] + 1) * sizeof(lin));
+    und[0] = (lin *)gnuAlloc(((size_t)m[0] + 1) * sizeof(lin));
+    und[1] = (lin *)gnuAlloc(((size_t)m[1] + 1) * sizeof(lin));
+    real[0] = (lin *)gnuAlloc(((size_t)m[0] + 1) * sizeof(lin));
+    real[1] = (lin *)gnuAlloc(((size_t)m[1] + 1) * sizeof(lin));
     if (!chMem || !und[0] || !und[1] || !real[0] || !real[1]) {
         free(chMem); free(und[0]); free(und[1]); free(real[0]); free(real[1]); free(eq0); free(eq1);
         return NULL;
@@ -1108,11 +1108,11 @@ static int diffNameCmp(const void *a, const void *b) {
 static char **diffList(const char *dir, size_t *n) {
     *n = 0;
     struct stat st;
-    if (stat(dir, &st) != 0 && errno == ENOENT) return (char **)calloc(1, sizeof(char *));   /* -N: empty */
+    if (stat(dir, &st) != 0 && errno == ENOENT) return (char **)gnuCalloc(1, sizeof(char *));   /* -N: empty */
     DIR *dd = opendir(dir);
     if (!dd) return NULL;
     size_t cap = 32;
-    char **v = (char **)malloc(cap * sizeof(char *));
+    char **v = (char **)gnuAlloc(cap * sizeof(char *));
     struct dirent *e;
     while (v && (e = readdir(dd))) {
         if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
@@ -1426,7 +1426,7 @@ int smallclueDiffCommand(int argc, char **argv) {
     d->width = 130;
     d->context = 3;
     d->tabSize = 8;
-    d->switches = strdup("");
+    d->switches = gnuStrdup("");
     bool endOfOptions = false;
     char q[4096];
     for (int i = 1; i < argc; i++) {

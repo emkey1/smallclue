@@ -359,7 +359,7 @@ static bool lsStat(Ls *ls, LsFile *f, bool follow, bool cmdline) {
         ssize_t n = readlink(f->path, buf, sizeof(buf) - 1);
         if (n >= 0) {
             buf[n] = '\0';
-            f->link = strdup(buf);
+            f->link = gnuStrdup(buf);
         }
         struct stat t;
         if (stat(f->path, &t) == 0) {
@@ -789,7 +789,7 @@ static size_t lsColumns(const Ls *ls, const size_t *widths, size_t n, bool byCol
     for (size_t i = 0; i < maxCols; i++) {
         valid[i] = true;
         lineLen[i] = (i + 1) * 3;
-        arr[i] = (size_t *)malloc((i + 1) * sizeof(size_t));
+        arr[i] = (size_t *)gnuAlloc((i + 1) * sizeof(size_t));
         for (size_t j = 0; j <= i && arr[i]; j++) arr[i][j] = 3;
     }
     for (size_t f = 0; f < n; f++) {
@@ -1438,8 +1438,8 @@ int smallclueLsCommand(int argc, char **argv) {
     for (int k = 0; k < nops; k++) {
         LsFile f;
         memset(&f, 0, sizeof(f));
-        f.name = strdup(ops[k]);
-        f.path = strdup(ops[k]);
+        f.name = gnuStrdup(ops[k]);
+        f.path = gnuStrdup(ops[k]);
         f.cmdline = true;
         bool follow = ls->deref == 'L' || ls->deref == 'H';
         if (!lsStat(ls, &f, follow, true)) {

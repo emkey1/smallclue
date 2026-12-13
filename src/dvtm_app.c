@@ -1,4 +1,5 @@
 #include "dvtm_app.h"
+#include "gnu_util.h"
 #include "dvtm_runtime_hooks.h"
 
 #include <limits.h>
@@ -213,7 +214,7 @@ int smallclueRunDvtm(int argc, char **argv) {
     char *saved_term_copy = NULL;
     char *saved_shell_copy = NULL;
     if (saved_term && saved_term[0] != '\0') {
-        saved_term_copy = strdup(saved_term);
+        saved_term_copy = gnuStrdup(saved_term);
     } else {
         setenv("TERM", "xterm-256color", 1);
     }

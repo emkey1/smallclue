@@ -2,6 +2,7 @@
  * program that defined them, so `f() { ...; }` snapshots its body here. */
 
 #include "sh_interp.h"
+#include "../gnu_util.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -133,8 +134,8 @@ static ShellCommand *copyCommand(const ShellCommand *command) {
         }
         case SHELL_COMMAND_ARITHMETIC:
             copy = shellCreateArithmeticCommand(
-                command->data.arithmetic.expression ? strdup(command->data.arithmetic.expression)
-                                                    : strdup(""));
+                command->data.arithmetic.expression ? gnuStrdup(command->data.arithmetic.expression)
+                                                    : gnuStrdup(""));
             break;
         case SHELL_COMMAND_PIPELINE:
             copy = shellCreatePipelineCommand(copyPipeline(command->data.pipeline));

@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "../gnu_util.h"
 #include "sh_utils.h"
 
 #include "quote_markers.h"
@@ -184,7 +185,7 @@ static void pendingHereDocArrayPush(ShellPendingHereDocArray *array, ShellRedire
     }
     ShellPendingHereDoc *entry = &array->items[array->count++];
     entry->redir = redir;
-    entry->delimiter = strdup(delimiter);
+    entry->delimiter = gnuStrdup(delimiter);
     entry->strip_tabs = strip_tabs;
     entry->quoted = quoted;
 }
@@ -480,7 +481,7 @@ static bool parserConsumePendingHereDocs(ShellParser *parser) {
             continue;
         }
         if (!buffer) {
-            buffer = strdup("");
+            buffer = gnuStrdup("");
         } else {
             if (buffer_length == 0) {
                 char *tmp = (char *)realloc(buffer, 1);
@@ -532,7 +533,7 @@ static char *parserCopyWordWithoutMarkers(const ShellWord *word) {
 
 static char *parserCopyTrimmedRange(const char *src, size_t start, size_t end) {
     if (!src || end <= start) {
-        return strdup("");
+        return gnuStrdup("");
     }
     while (start < end && isspace((unsigned char)src[start])) {
         start++;
@@ -1708,7 +1709,7 @@ static ShellRedirection *parseRedirection(ShellParser *parser, bool *strip_tabs_
     ShellToken number_token = parser->current;
     char *io_number_copy = NULL;
     if (number_token.type == SHELL_TOKEN_IO_NUMBER && number_token.lexeme) {
-        io_number_copy = strdup(number_token.lexeme);
+        io_number_copy = gnuStrdup(number_token.lexeme);
     }
     ShellTokenType redir_type = SHELL_TOKEN_ERROR;
     if (parser->current.type == SHELL_TOKEN_IO_NUMBER) {

@@ -1,4 +1,5 @@
 #include "openssh_app.h"
+#include "gnu_util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -2028,7 +2029,7 @@ int smallclueRunSsh(int argc, char **argv) {
 
     int extra = (login && !has_tty_flag) ? 1 : 0;
     int new_argc = argc + extra;
-    char **augmented = (char **)calloc((size_t)new_argc, sizeof(char *));
+    char **augmented = (char **)gnuCalloc((size_t)new_argc, sizeof(char *));
     int status = 255;
     bool restore_home = false;
     bool restore_askpass = false;

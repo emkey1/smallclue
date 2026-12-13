@@ -13,6 +13,7 @@
  * its st_rdev is not a number to compare that with. */
 
 #include "login_apps.h"
+#include "gnu_util.h"
 #include "utmp_rec.h"
 
 #include <ctype.h>
@@ -586,7 +587,7 @@ int smallclueLastCommand(int argc, char **argv) {
 
     /* Logouts seen so far (walking backwards), by line. */
     typedef struct { char line[33]; time_t when; } Logout;
-    Logout *logouts = calloc((size_t) n + 1, sizeof(Logout));
+    Logout *logouts = gnuCalloc((size_t) n + 1, sizeof(Logout));
     int logoutCount = 0;
     time_t lastBoot = 0, lastDown = o.now, lastRunlevel = o.now;
     int whyDown = LAST_CRASH;

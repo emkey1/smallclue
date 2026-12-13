@@ -113,7 +113,7 @@ static int awkCommandBody(void *arg) {
                 progText[oldLen] = '\n';
                 memcpy(progText + oldLen + 1, piece, addLen + 1);
             } else {
-                progText = strdup(piece);
+                progText = awkStrdup(piece);
             }
             haveProgSource = true;
         } else {
@@ -127,7 +127,7 @@ static int awkCommandBody(void *arg) {
             fprintf(stderr, "usage: awk [-F sep] [-v var=val] [-f progfile | -e prog | 'prog'] [file ...]\n");
             return 2;
         }
-        progText = strdup(argv[argi++]);
+        progText = awkStrdup(argv[argi++]);
     }
 
     AwkProgram *prog = awkParseProgram(progText, srcName);

@@ -17,6 +17,7 @@
  */
 
 #include "expr_app.h"
+#include "gnu_util.h"
 
 #include <errno.h>
 #include <regex.h>
@@ -59,13 +60,13 @@ static bool exprIsFalsey(const char *s) {
 }
 
 static char *exprDup(const char *s) {
-    return strdup(s ? s : "");
+    return gnuStrdup(s ? s : "");
 }
 
 static char *exprFormatInt(long long v) {
     char buf[32];
     snprintf(buf, sizeof(buf), "%lld", v);
-    return strdup(buf);
+    return gnuStrdup(buf);
 }
 
 /* BRE match of STRING against REGEXP, anchored at the beginning per
@@ -76,7 +77,7 @@ static char *smallclueExprMatch(const char *s, const char *pattern, int *err) {
     if (!s) s = "";
     if (!pattern) pattern = "";
     size_t patLen = strlen(pattern);
-    char *anchored = (char *)malloc(patLen + 2);
+    char *anchored = (char *)gnuAlloc(patLen + 2);
     anchored[0] = '^';
     memcpy(anchored + 1, pattern, patLen);
     anchored[patLen + 1] = '\0';
@@ -102,7 +103,7 @@ static char *smallclueExprMatch(const char *s, const char *pattern, int *err) {
             result = exprDup("");
         } else {
             size_t len = (size_t)(g.rm_eo - g.rm_so);
-            result = (char *)malloc(len + 1);
+            result = (char *)gnuAlloc(len + 1);
             memcpy(result, s + g.rm_so, len);
             result[len] = '\0';
         }
@@ -168,7 +169,7 @@ static char *exprParsePrimary(ExprParser *p, int *err) {
         size_t avail = slen - begin;
         size_t take = (size_t)length;
         if (take > avail) take = avail;
-        char *out = (char *)malloc(take + 1);
+        char *out = (char *)gnuAlloc(take + 1);
         memcpy(out, s + begin, take);
         out[take] = '\0';
         return out;

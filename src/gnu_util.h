@@ -45,6 +45,10 @@ void gnuWriteError(const char *prog, int err);
 /* Memory a command cannot go on without. Never returns NULL: when the allocation fails the
  * command says "<name>: out of memory" and ends with status 1, from wherever it was. */
 void *gnuGrow(void *ptr, size_t size);
+void *gnuAlloc(size_t size);
+void *gnuCalloc(size_t count, size_t size);
+char *gnuStrdup(const char *s);
+char *gnuStrndup(const char *s, size_t n);
 /* Runs entry(argc, argv) as the command called name, which gnuGrow ends. */
 int gnuRunGuarded(const char *name, int (*entry)(int, char **), int argc, char **argv);
 

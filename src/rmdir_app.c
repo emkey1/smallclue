@@ -136,7 +136,7 @@ int smallclueRmdirCommand(int argc, char **argv) {
             if (!custom) fprintf(stderr, "rmdir: failed to remove %s: %s\n", gnuQuote(dir, q, sizeof(q)), strerror(err));
             status = 1;
         } else if (r.parents) {
-            char *copy = strdup(dir);
+            char *copy = gnuStrdup(dir);
             if (!rmdirParents(&r, copy)) status = 1;
             free(copy);
         }

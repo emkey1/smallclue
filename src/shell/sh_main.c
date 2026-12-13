@@ -2,6 +2,7 @@
  * REPL with multi-line continuation. */
 
 #include "sh_interp.h"
+#include "../gnu_util.h"
 #include "parser.h"
 
 #include <ctype.h>
@@ -138,7 +139,7 @@ static bool parseIsIncomplete(const char *source) {
 
 static void setShellName(ShInterp *interp, const char *arg0) {
     free(interp->arg0);
-    interp->arg0 = strdup(arg0);
+    interp->arg0 = gnuStrdup(arg0);
     interp->script_name = interp->arg0;
 }
 
@@ -243,12 +244,12 @@ static int runInteractive(ShInterp *interp) {
         char *source;
         if (pending) {
             size_t total = strlen(pending) + 1 + strlen(line) + 1;
-            source = (char *)malloc(total);
+            source = (char *)gnuAlloc(total);
             snprintf(source, total, "%s\n%s", pending, line);
             free(pending);
             pending = NULL;
         } else {
-            source = strdup(line);
+            source = gnuStrdup(line);
         }
         free(line);
 
@@ -408,9 +409,9 @@ int shMain(int argc, char **argv) {
         }
         if (i < argc) {
             interp->param_count = argc - i;
-            interp->params = (char **)calloc((size_t)(argc - i), sizeof(char *));
+            interp->params = (char **)gnuCalloc((size_t)(argc - i), sizeof(char *));
             for (int p = i; p < argc; ++p) {
-                interp->params[p - i] = strdup(argv[p]);
+                interp->params[p - i] = gnuStrdup(argv[p]);
             }
         }
         status = shRunString(interp, command_string, "-c");
@@ -423,9 +424,9 @@ int shMain(int argc, char **argv) {
         setShellName(interp, script_path);
         if (i + 1 < argc) {
             interp->param_count = argc - i - 1;
-            interp->params = (char **)calloc((size_t)(argc - i - 1), sizeof(char *));
+            interp->params = (char **)gnuCalloc((size_t)(argc - i - 1), sizeof(char *));
             for (int p = i + 1; p < argc; ++p) {
-                interp->params[p - i - 1] = strdup(argv[p]);
+                interp->params[p - i - 1] = gnuStrdup(argv[p]);
             }
         }
         char *source = readWholeFile(script_path);
@@ -449,9 +450,9 @@ int shMain(int argc, char **argv) {
         setShellName(interp, argv[0]);
         if (i < argc) {
             interp->param_count = argc - i;
-            interp->params = (char **)calloc((size_t)(argc - i), sizeof(char *));
+            interp->params = (char **)gnuCalloc((size_t)(argc - i), sizeof(char *));
             for (int p = i; p < argc; ++p) {
-                interp->params[p - i] = strdup(argv[p]);
+                interp->params[p - i] = gnuStrdup(argv[p]);
             }
         }
         if (force_interactive || isatty(STDIN_FILENO)) {

@@ -831,7 +831,7 @@ static bool grepFd(Grep *g, int fd, const char *name) {
     bool output = !(g->count || g->listWith || g->listWithout || g->quiet);
     size_t cap = 98304, len = 0, pos = 0;
     char *buf = (char *)malloc(cap + 1);
-    GrepHeld *held = g->before > 0 ? (GrepHeld *)calloc((size_t)g->before, sizeof(GrepHeld)) : NULL;
+    GrepHeld *held = g->before > 0 ? (GrepHeld *)gnuCalloc((size_t)g->before, sizeof(GrepHeld)) : NULL;
     size_t nheld = 0, heldStart = 0;
     if (!buf || (g->before > 0 && !held)) {
         free(buf);
@@ -1028,7 +1028,7 @@ static void grepDir(Grep *g, const char *path, const char *shown) {
     closedir(d);
     for (size_t i = 0; i < n && !g->done; i++) {
         size_t pl = strlen(path), sl = strlen(shown), nl = strlen(names[i]);
-        char *cp = (char *)malloc(pl + nl + 2), *cs = (char *)malloc(sl + nl + 2);
+        char *cp = (char *)gnuAlloc(pl + nl + 2), *cs = (char *)malloc(sl + nl + 2);
         if (cp && cs) {
             snprintf(cp, pl + nl + 2, "%s%s%s", path, pl && path[pl - 1] != '/' ? "/" : "", names[i]);
             if (sl == 0) snprintf(cs, nl + 1, "%s", names[i]);
@@ -1396,7 +1396,7 @@ static int grepApply(Grep *g, GrepParse *ps, int c, const char *val) {
 }
 
 int smallclueGrepCommand(int argc, char **argv) {
-    Grep *g = (Grep *)calloc(1, sizeof(Grep));
+    Grep *g = (Grep *)gnuCalloc(1, sizeof(Grep));
     GrepParse ps = {{NULL, 0, false}, NULL, 0, 2, -1, -1};
     char **files = (char **)calloc((size_t)argc + 1, sizeof(char *));
     size_t nfiles = 0;

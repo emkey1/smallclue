@@ -102,7 +102,7 @@ static bool envSignalAction(Env *e, const char *arg, bool toDefault) {
                 e->action[i] = toDefault ? SIG_TO_DEFAULT_NOERR : SIG_TO_IGNORE_NOERR;
         return true;
     }
-    char *copy = strdup(arg);
+    char *copy = gnuStrdup(arg);
     char *save = NULL;
     for (char *tok = strtok_r(copy, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
         int i = envSignal(tok);
@@ -122,7 +122,7 @@ static bool envBlock(Env *e, const char *arg) {
         for (int i = 0; i < ENV_NSIG; i++) e->block[i] = true;
         return true;
     }
-    char *copy = strdup(arg);
+    char *copy = gnuStrdup(arg);
     char *save = NULL;
     for (char *tok = strtok_r(copy, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
         int i = envSignal(tok);
@@ -206,7 +206,7 @@ static void envSplitPush(EnvSplit *s) {
         s->cap = s->cap ? s->cap * 2 : 8;
         s->v = (char **)gnuGrow(s->v, (size_t)s->cap * sizeof(char *));
     }
-    s->cur = (char *)calloc(1, 16);
+    s->cur = (char *)gnuCalloc(1, 16);
     s->curCap = 16;
     s->len = 0;
     s->v[s->n++] = s->cur;
@@ -329,7 +329,7 @@ static char **envBuildArgv(const Env *e, const char *str, int *argc) {
 eos:
     *argc = s.n;
     if (!s.v) {
-        s.v = (char **)calloc(1, sizeof(char *));
+        s.v = (char **)gnuCalloc(1, sizeof(char *));
     }
     return s.v;
 bad:
@@ -355,7 +355,7 @@ int smallclueEnvCommand(int argc, char **argv) {
     gnuGetoptInit(&g, argc, argv, "env", "+C:iS:u:v0", envLongs, sizeof(envLongs) / sizeof(envLongs[0]));
     bool ignoreEnv = false, nul = false, list = false;
     const char *newdir = NULL;
-    const char **unsets = (const char **)calloc((size_t)argc + 1, sizeof(char *));
+    const char **unsets = (const char **)gnuCalloc((size_t)argc + 1, sizeof(char *));
     int nunsets = 0, unsetCap = argc + 1, status = ENV_CANCELED, c;
     char **owned[64];
     int nowned = 0;
@@ -391,7 +391,7 @@ int smallclueEnvCommand(int argc, char **argv) {
                 for (int i = 1; i < n; i++) envDev(&e, "     &    %s\n", envQuote(words[i], q2, sizeof(q2)));
             }
             int rest = g.nops ? 0 : ac - g.ind;
-            char **next = (char **)calloc((size_t)(1 + n + rest + 1), sizeof(char *));
+            char **next = (char **)gnuCalloc((size_t)(1 + n + rest + 1), sizeof(char *));
             next[0] = av[0];
             for (int i = 0; i < n; i++) next[1 + i] = words[i];
             for (int i = 0; i < rest; i++) next[1 + n + i] = av[g.ind + i];
@@ -457,7 +457,7 @@ int smallclueEnvCommand(int argc, char **argv) {
             char *name = strdup(ops[ind]);
             char *eq = strchr(name, '=');
             *eq = '\0';
-            int rc = *name ? setenv(name, eq + 1, 1) : putenv(strdup(ops[ind]));
+            int rc = *name ? setenv(name, eq + 1, 1) : putenv(gnuStrdup(ops[ind]));
             if (rc != 0) {
                 fprintf(stderr, "env: cannot set %s: %s\n", envQuote(name, q, sizeof(q)), strerror(errno));
                 free(name);

@@ -1,4 +1,5 @@
 #include "smallclue.h"
+#include "gnu_util.h"
 #include <stdio.h>
 
 #if defined(PSCAL_TARGET_IOS)
@@ -692,7 +693,7 @@ static VprocTestResult vprocTestReadPassPipe(const char *payload, const char **d
                 vproc_stdin);
     }
 
-    VprocTestWriteCtx *ctx = (VprocTestWriteCtx *)calloc(1, sizeof(VprocTestWriteCtx));
+    VprocTestWriteCtx *ctx = (VprocTestWriteCtx *)gnuCalloc(1, sizeof(VprocTestWriteCtx));
     pthread_t writer = 0;
     bool writer_started = false;
     size_t payload_len = strlen(payload);
@@ -748,7 +749,7 @@ static VprocTestResult vprocTestReadPassInject(const char *payload, const char *
     }
 
 
-    VprocTestInjectCtx *ctx = (VprocTestInjectCtx *)calloc(1, sizeof(VprocTestInjectCtx));
+    VprocTestInjectCtx *ctx = (VprocTestInjectCtx *)gnuCalloc(1, sizeof(VprocTestInjectCtx));
     pthread_t writer = 0;
     bool writer_started = false;
     size_t payload_len = strlen(payload);

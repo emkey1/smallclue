@@ -121,7 +121,7 @@ static char *seqFormatFixed(const SeqNum *x, size_t scale, int prec, int width, 
     if (!digits) return NULL;
     size_t len = strlen(digits);
     if (len <= scale) {   /* left-pad so there is an integer digit */
-        char *p = (char *)malloc(scale + 2);
+        char *p = (char *)gnuAlloc(scale + 2);
         memset(p, '0', scale + 1 - len);
         memcpy(p + scale + 1 - len, digits, len + 1);
         free(digits);
@@ -151,8 +151,8 @@ static char *seqFormatFixed(const SeqNum *x, size_t scale, int prec, int width, 
     }
     size_t fracHave = keep - intLen;
     size_t need = 2 + intLen + 1 + (size_t)prec + (width > 0 ? (size_t)width : 0) + 2;
-    char *out = (char *)malloc(need);
-    char *body = (char *)malloc(need);
+    char *out = (char *)gnuAlloc(need);
+    char *body = (char *)gnuAlloc(need);
     size_t o = 0;
     memcpy(body, digits, intLen);
     o = intLen;
@@ -274,7 +274,7 @@ static bool seqScan(const char *arg, SeqArg *r) {
         r->neg = *p == '-';
         if (*p == '-') p++;
         size_t cap = strlen(p) + 1;
-        r->digits = (char *)malloc(cap);
+        r->digits = (char *)gnuAlloc(cap);
         size_t n = 0;
         long frac = 0;
         bool afterDot = false;
@@ -324,7 +324,7 @@ static char *seqCheckFormat(const char *fmt) {
         }
         if (!fmt[i]) break;
     }
-    char *out = (char *)malloc(strlen(fmt) + 1);
+    char *out = (char *)gnuAlloc(strlen(fmt) + 1);
     memcpy(out, fmt, lm);
     strcpy(out + lm, fmt + lm + hasL);   /* a double, not a long double */
     return out;
@@ -429,8 +429,8 @@ int smallclueSeqCommand(int argc, char **argv) {
     {
         SeqArg *fa = &a[0], *sa = &a[1], *la = &a[2];
         const char *one = "1";
-        fa->value = 1, fa->precision = 0, fa->width = 1, fa->decimal = true, fa->digits = strdup(one);
-        sa->value = 1, sa->precision = 0, sa->width = 1, sa->decimal = true, sa->digits = strdup(one);
+        fa->value = 1, fa->precision = 0, fa->width = 1, fa->decimal = true, fa->digits = gnuStrdup(one);
+        sa->value = 1, sa->precision = 0, sa->width = 1, sa->decimal = true, sa->digits = gnuStrdup(one);
         if (nargs == 1) {
             if (!seqScan(argv[first], la)) goto try;
         } else {

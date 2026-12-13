@@ -194,7 +194,7 @@ static bool duVisit(Du *d, const char *path, intmax_t level, DuSum *out) {
             while ((e = readdir(dir))) {
                 if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
                 size_t nl = strlen(e->d_name);
-                char *child = (char *)malloc(plen + nl + 2);
+                char *child = (char *)gnuAlloc(plen + nl + 2);
                 memcpy(child, path, plen);
                 size_t o = plen;
                 if (plen && path[plen - 1] != '/') child[o++] = '/';
@@ -447,7 +447,7 @@ int smallclueDuCommand(int argc, char **argv) {
         if (f != stdin) fclose(f);
         d.hashAll = true;
     } else if (g.nops == 0) {
-        names = (char **)malloc(sizeof(char *));
+        names = (char **)gnuAlloc(sizeof(char *));
         names[nnames++] = strdup(".");
     } else {
         for (int i = 0; i < g.nops; i++) {
