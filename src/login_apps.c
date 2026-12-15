@@ -583,7 +583,10 @@ int smallclueLastCommand(int argc, char **argv) {
             up = 0;
         fclose(f);
     }
-    o.bootTime = o.now - (time_t) up;
+    /* Uptime rounded up: dropping its fraction put boot up to a second after a login made in
+     * the first second, which then counted as a phantom. In the app boot is its launch, and the
+     * first tab logs in within that second. */
+    o.bootTime = o.now - (time_t) up - ((double) (time_t) up < up ? 1 : 0);
 
     /* Logouts seen so far (walking backwards), by line. */
     typedef struct { char line[33]; time_t when; } Logout;
