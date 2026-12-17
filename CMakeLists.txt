@@ -1112,6 +1112,38 @@ foreach(_smallclue_openssl_var IN ITEMS
     endif()
 endforeach()
 find_package(OpenSSL REQUIRED)
+# What libcrypto.a itself needs in a static link, from its pkg-config file
+# (Libs.private): Ubuntu's OpenSSL 3.5, for one, wants zlib, libzstd and
+# libjitterentropy after it. Off Apple only (ld64 needs no re-list, and the
+# Apple builds link what they always have). Used by openssh's configure probe
+# and re-listed after OpenSSL in the final link.
+set(SMALLCLUE_CRYPTO_STATIC_DEPS "")
+set(SMALLCLUE_CRYPTO_STATIC_DEPS_STRING "")
+if(UNIX AND NOT APPLE AND NOT ENABLE_IOS_TARGET)
+    find_program(_smallclue_pkg_config pkg-config)
+    if(_smallclue_pkg_config)
+        get_filename_component(_smallclue_crypto_libdir "${OPENSSL_CRYPTO_LIBRARY}" DIRECTORY)
+        execute_process(
+            COMMAND ${CMAKE_COMMAND} -E env
+                "PKG_CONFIG_PATH=${_smallclue_crypto_libdir}/pkgconfig"
+                ${_smallclue_pkg_config} --static --libs libcrypto
+            OUTPUT_VARIABLE _smallclue_crypto_pc
+            RESULT_VARIABLE _smallclue_crypto_pc_rc
+            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        if(_smallclue_crypto_pc_rc EQUAL 0)
+            separate_arguments(_smallclue_crypto_pc_list UNIX_COMMAND "${_smallclue_crypto_pc}")
+            foreach(_smallclue_flag IN LISTS _smallclue_crypto_pc_list)
+                if(_smallclue_flag MATCHES "^-l" AND NOT _smallclue_flag STREQUAL "-lcrypto"
+                   OR _smallclue_flag STREQUAL "-pthread")
+                    list(APPEND SMALLCLUE_CRYPTO_STATIC_DEPS "${_smallclue_flag}")
+                endif()
+            endforeach()
+            list(REMOVE_DUPLICATES SMALLCLUE_CRYPTO_STATIC_DEPS)
+            string(JOIN " " SMALLCLUE_CRYPTO_STATIC_DEPS_STRING ${SMALLCLUE_CRYPTO_STATIC_DEPS})
+            message(STATUS "libcrypto static dependencies: ${SMALLCLUE_CRYPTO_STATIC_DEPS_STRING}")
+        endif()
+    endif()
+endif()
 # This system's libcrypto.a was built with its optional zlib/zstd BIO
 # compression filters compiled in (c_zlib.o/c_zstd.o) -- those object files
 # get pulled into any static link that needs libcrypto.a at all (regardless
@@ -1183,14 +1215,13 @@ if(EXISTS ${_smallclue_openssh_dir}/configure
     # fully static, so configure has to probe with -static too, or it records
     # libraries the final link cannot actually use.
     set(_smallclue_openssh_ldflags "-L${_smallclue_ssl_libdir} -static")
-    # And with the libraries libcrypto.a itself needs: an OpenSSL built with
-    # zstd compression (Ubuntu's 3.5, for one) leaves ZSTD_* undefined in a
-    # static link, so configure's "working libcrypto" test fails without
-    # libzstd after it. configure puts LIBS after its own -lcrypto, the same
-    # order as the final link's re-list further down.
-    set(_smallclue_openssh_libs "")
+    # And with the libraries libcrypto.a itself needs (see
+    # SMALLCLUE_CRYPTO_STATIC_DEPS above): without them configure's "working
+    # libcrypto" test fails. configure puts LIBS after its own -lcrypto, the
+    # same order as the final link's re-list further down.
+    set(_smallclue_openssh_libs "${SMALLCLUE_CRYPTO_STATIC_DEPS_STRING}")
     if(ZSTD_LIBRARY)
-        set(_smallclue_openssh_libs "${ZSTD_LIBRARY}")
+        string(APPEND _smallclue_openssh_libs " ${ZSTD_LIBRARY}")
     endif()
     message(STATUS "Configuring third-party/openssh for this host (once per checkout)")
     execute_process(
@@ -1240,6 +1271,9 @@ target_link_libraries(smallclue PRIVATE OpenSSL::SSL OpenSSL::Crypto)
 # so ("ignoring duplicate libraries").
 if(UNIX AND NOT APPLE)
     target_link_libraries(smallclue PRIVATE ZLIB::ZLIB)
+    if(SMALLCLUE_CRYPTO_STATIC_DEPS)
+        target_link_libraries(smallclue PRIVATE ${SMALLCLUE_CRYPTO_STATIC_DEPS})
+    endif()
     if(ZSTD_LIBRARY)
         target_link_libraries(smallclue PRIVATE ${ZSTD_LIBRARY})
     else()
@@ -1266,6 +1300,9 @@ if(SMALLCLUE_WITH_LIBGIT2)
     # ZLIB re-list above: on Apple this only produces duplicate-library warnings.
     if(UNIX AND NOT APPLE)
         target_link_libraries(smallclue PRIVATE OpenSSL::SSL OpenSSL::Crypto)
+        if(SMALLCLUE_CRYPTO_STATIC_DEPS)
+            target_link_libraries(smallclue PRIVATE ${SMALLCLUE_CRYPTO_STATIC_DEPS})
+        endif()
         if(ZSTD_LIBRARY)
             target_link_libraries(smallclue PRIVATE ${ZSTD_LIBRARY})
         endif()
