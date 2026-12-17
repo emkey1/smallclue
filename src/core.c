@@ -13847,34 +13847,8 @@ static int markdownInteractiveSelectDocument(void) {
     return status;
 }
 
-#if defined(PSCAL_HAS_LIBCURL)
-typedef struct {
-    char *data;
-    size_t len;
-    size_t cap;
-} SmallclueCurlMemory;
-
-static void smallclueCurlApplyCommonOptions(CURL *curl, const char *url) {
-    if (!curl) {
-        return;
-    }
-    curl_easy_setopt(curl, CURLOPT_URL, url);
-    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
-    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
-    curl_easy_setopt(curl, CURLOPT_USERAGENT, "smallclue-http/1.0");
-    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
-    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
-    /* Restrict protocols to HTTP/HTTPS to prevent SSRF via redirects to file:// etc. */
-#if LIBCURL_VERSION_NUM >= 0x075500
-    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
-#else
-    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
-#endif
-}
-
+/* (Outside the libcurl block: curl and wget parse --cacert and
+ * --ca-certificate in every build, with or without libcurl.) */
 /* The whole of a certificate file for --cacert or wget's --ca-certificate, or NULL with errno set. */
 static char *smallclueReadCaFile(const char *path, size_t *len_out) {
     *len_out = 0;
@@ -13904,6 +13878,34 @@ static char *smallclueReadCaFile(const char *path, size_t *len_out) {
     errno = e;
     if (buf) *len_out = len;
     return buf;
+}
+
+#if defined(PSCAL_HAS_LIBCURL)
+typedef struct {
+    char *data;
+    size_t len;
+    size_t cap;
+} SmallclueCurlMemory;
+
+static void smallclueCurlApplyCommonOptions(CURL *curl, const char *url) {
+    if (!curl) {
+        return;
+    }
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 10L);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "smallclue-http/1.0");
+    curl_easy_setopt(curl, CURLOPT_ACCEPT_ENCODING, "");
+    curl_easy_setopt(curl, CURLOPT_TCP_KEEPALIVE, 1L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    /* Restrict protocols to HTTP/HTTPS to prevent SSRF via redirects to file:// etc. */
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+#else
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+    curl_easy_setopt(curl, CURLOPT_REDIR_PROTOCOLS, CURLPROTO_HTTP | CURLPROTO_HTTPS);
+#endif
 }
 
 /* Applies -X/-H/-d (method override, custom headers, POST body) onto a

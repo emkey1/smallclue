@@ -1183,11 +1183,21 @@ if(EXISTS ${_smallclue_openssh_dir}/configure
     # fully static, so configure has to probe with -static too, or it records
     # libraries the final link cannot actually use.
     set(_smallclue_openssh_ldflags "-L${_smallclue_ssl_libdir} -static")
+    # And with the libraries libcrypto.a itself needs: an OpenSSL built with
+    # zstd compression (Ubuntu's 3.5, for one) leaves ZSTD_* undefined in a
+    # static link, so configure's "working libcrypto" test fails without
+    # libzstd after it. configure puts LIBS after its own -lcrypto, the same
+    # order as the final link's re-list further down.
+    set(_smallclue_openssh_libs "")
+    if(ZSTD_LIBRARY)
+        set(_smallclue_openssh_libs "${ZSTD_LIBRARY}")
+    endif()
     message(STATUS "Configuring third-party/openssh for this host (once per checkout)")
     execute_process(
         COMMAND ${CMAKE_COMMAND} -E env
             "CPPFLAGS=-I${OPENSSL_INCLUDE_DIR}"
             "LDFLAGS=${_smallclue_openssh_ldflags}"
+            "LIBS=${_smallclue_openssh_libs}"
             "PKG_CONFIG_PATH=${_smallclue_ssl_libdir}/pkgconfig"
             ./configure --sysconfdir=/etc/ssh
         WORKING_DIRECTORY ${_smallclue_openssh_dir}
