@@ -47,7 +47,12 @@ jobs:
       # the log stays on the runner: print its end so the failure is visible.
       - name: OpenSSH configure log (on failure)
         if: failure()
-        run: tail -n 80 build/openssh-configure.log 2>/dev/null || echo "no openssh-configure.log"
+        run: |
+          tail -n 80 build/openssh-configure.log 2>/dev/null || echo "no openssh-configure.log"
+          if [ -f third-party/openssh/config.log ]; then
+            echo "=== config.log, last link test ==="
+            grep -n "error\|undefined reference" third-party/openssh/config.log | tail -n 40
+          fi
 
       - name: Smoke test
         run: |
