@@ -4544,7 +4544,7 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
     {"mknod", "mknod [-m mode] NAME TYPE [MAJOR MINOR]\n"
               "  Create special files (b=block, c/u=char, p=fifo)"},
     {"mount", "mount [-p] [-t type] [-o options] [source] dir\n"
-              "  Mount filesystems (iOS: omit source to open folder picker; -p persists to /etc/fstab)"},
+              "  Mount filesystems (iOS and Mac app: omit source to open folder picker; -p persists to /etc/fstab)"},
     {"umount", "umount [-p] [-l] [-f] dir\n"
                "  Unmount filesystems (iOS: -p also removes matching /etc/fstab entry)\n"
                "  Linux: -l lazy unmount (MNT_DETACH), -f force (MNT_FORCE)"},
@@ -22531,6 +22531,11 @@ static int smallclueMountCommand(int argc, char **argv) {
                               type ? type : "bind",
                               options,
                               flags)) {
+#if defined(PSCAL_MAC_APP)
+        if (errno == EPERM) {
+            fprintf(stderr, "mount: %s: not a folder you have picked; \"mount DIR\" asks for one\n", source);
+        } else
+#endif
         perror("mount");
         free(source_label);
         free(options);
