@@ -14682,6 +14682,9 @@ static const SmallclueLicense kSmallclueLicenses[] = {
     {"Nextvi", "nextvi_LICENSE.txt"},
     {"yyjson", "yyjson_LICENSE.txt"},
     {"hterm", "hterm_LICENSE.txt"},
+    {"openrsync", "openrsync_LICENSE.txt"},
+    {"FreeType", "freetype_LICENSE.txt"},
+    {"Roboto fonts", "roboto_LICENSE.txt"},
 };
 
 static size_t smallclueLicensesCount(void) {
