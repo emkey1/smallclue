@@ -140,9 +140,10 @@ void pscalRuntimeRegisterShellThread(uint64_t session_id, pthread_t tid) {
 
 #if defined(PSCAL_TARGET_IOS)
 __attribute__((weak))
-int pscalRuntimeOpenSshSession(int argc, char **argv) {
+int pscalRuntimeOpenSshSession(int argc, char **argv, const char *directory) {
     (void)argc;
     (void)argv;
+    (void)directory;
     errno = ENOSYS;
     return -1;
 }
@@ -188,7 +189,8 @@ void PSCALRuntimeBeginScriptCapture(const char *path, int append) __attribute__(
 void PSCALRuntimeEndScriptCapture(void) __attribute__((weak));
 int PSCALRuntimeScriptCaptureActive(void) __attribute__((weak));
 #if defined(PSCAL_TARGET_IOS)
-int pscalRuntimeOpenSshSession(int argc, char **argv) __attribute__((weak));
+/* The session starts in `directory`, so that `-i key` and what -o names are the caller's. */
+int pscalRuntimeOpenSshSession(int argc, char **argv, const char *directory) __attribute__((weak));
 #endif
 
 /* Per invocation. A stale 1 left by a ^C'd ssh would make the NEXT ssh in the
@@ -1647,7 +1649,16 @@ typedef struct {
     struct pscal_fd *pty_slave;
     uint64_t session_id;
     void *runtime_ctx;
+    char directory[PATH_MAX];
 } smallclueSshSessionContext;
+
+/* For the next session this thread creates. */
+static _Thread_local char smallclueSshNextDirectory[PATH_MAX];
+
+void PSCALRuntimeSetSshSessionDirectory(const char *directory) {
+    snprintf(smallclueSshNextDirectory, sizeof(smallclueSshNextDirectory), "%s",
+             directory ? directory : "");
+}
 
 static void smallclueSshSessionNotifyExit(uint64_t session_id, int status) {
     if (pscalRuntimeSshSessionExited) {
@@ -1789,6 +1800,9 @@ static void *smallclueRunSshSessionThread(void *arg) {
                                        session_stdio->stderr_pscal_fd);
         }
         vprocRegisterThread(vp, pthread_self());
+        if (ctx->directory[0]) {
+            (void)vprocChdirShim(ctx->directory);
+        }
         int pid = vprocPid(vp);
         if (kernel_pid > 0 && kernel_pid != pid) {
             vprocSetParent(pid, kernel_pid);
@@ -1949,6 +1963,8 @@ int PSCALRuntimeCreateSshSession(int argc,
         return -1;
     }
     ctx->argc = argc;
+    memcpy(ctx->directory, smallclueSshNextDirectory, sizeof(ctx->directory));
+    smallclueSshNextDirectory[0] = '\0';
     ctx->pty_master = pty_master;
     ctx->pty_slave = pty_slave;
     ctx->session_id = session_id;
@@ -2060,8 +2076,13 @@ int smallclueRunSsh(int argc, char **argv) {
     bool opened_runtime_session = false;
 #if defined(PSCAL_TARGET_IOS)
     if (login && pscalRuntimeOpenSshSession) {
+        char directory[PATH_MAX];
+        if (!vprocGetcwdShim(directory, sizeof(directory))) {
+            directory[0] = '\0';
+        }
         int open_status = pscalRuntimeOpenSshSession(expanded ? expanded_count : count,
-                                                     expanded ? expanded : augmented);
+                                                     expanded ? expanded : augmented,
+                                                     directory);
         if (open_status == 0) {
             status = 0;
             opened_runtime_session = true;
