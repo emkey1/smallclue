@@ -177,6 +177,7 @@ void PSCALRuntimeEndScriptCapture(void) __attribute__((weak));
 int PSCALRuntimeScriptCaptureActive(void) __attribute__((weak));
 int pscalRuntimeOpenShellTab(void) __attribute__((weak));
 int pscalRuntimeWorkspaceOpen(const char *tool, const char *path) __attribute__((weak));
+int pscalRuntimeExplore(const char *path) __attribute__((weak));
 char *pscalRuntimeWorkspaceStatus(void) __attribute__((weak));
 char *pscalRuntimeWorkspaceApplets(void) __attribute__((weak));
 char *pscalRuntimePickMountSourceDirectory(void) __attribute__((weak));
@@ -201,6 +202,7 @@ __attribute__((weak)) void PSCALRuntimeEndScriptCapture(void) {}
 __attribute__((weak)) int PSCALRuntimeScriptCaptureActive(void) { return 0; }
 __attribute__((weak)) int pscalRuntimeOpenShellTab(void) { errno = ENOSYS; return -1; }
 __attribute__((weak)) int pscalRuntimeWorkspaceOpen(const char *tool, const char *path) { (void)tool; (void)path; return -ENOSYS; }
+__attribute__((weak)) int pscalRuntimeExplore(const char *path) { (void)path; return -ENOSYS; }
 __attribute__((weak)) char *pscalRuntimeWorkspaceStatus(void) { errno = ENOSYS; return NULL; }
 __attribute__((weak)) char *pscalRuntimeWorkspaceApplets(void) { errno = ENOSYS; return NULL; }
 __attribute__((weak)) char *pscalRuntimePickMountSourceDirectory(void) { errno = ENOSYS; return NULL; }
@@ -1623,6 +1625,7 @@ static int smallclueHelpCommand(int argc, char **argv);
 #if defined(PSCAL_TARGET_IOS)
 static int smallclueAddTabCommand(int argc, char **argv);
 static int smallclueWorkspaceCommand(int argc, char **argv);
+static int smallclueExploreCommand(int argc, char **argv);
 #endif
 static int smallclueDmesgCommand(int argc, char **argv);
 
@@ -4285,6 +4288,7 @@ static const SmallclueApplet kSmallclueApplets[] = {
     {"tabadd", smallclueAddTabCommand, "Alias for addt: open an additional shell tab"},
     {"tadd", smallclueAddTabCommand, "Alias for addt: open an additional shell tab"},
     {"ws", smallclueWorkspaceCommand, "Open a Workspace applet, or list the ones open"},
+    {"explore", smallclueExploreCommand, "Show a program's way from source to running bytecode"},
     {"top", smallclueTopCommand, "Show PSCAL virtual processes"},
 #else
     {"top", smallclueTopCommand, "Show running processes (sorted by %CPU)"},
@@ -4906,6 +4910,10 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
            "  line: id, tool, Desktop (* for all), front, shown or hidden, age\n"
            "  in seconds, title. open opens TOOL, passing it PATH if given.\n"
            "  Success means the request was accepted, not that a window is up."},
+    {"explore", "explore FILE\n"
+                "  Open FILE in the Code Explorer: its source, tokens, syntax tree\n"
+                "  and bytecode side by side. Pascal, CLike and Rea; Mac app only.\n"
+                "  The front ends' --explore=OUT writes the same as JSON."},
     {"top", "top [-d SECONDS] [-n COUNT] [-b] [--tree|--flat] [--no-kernel]\n"
             "  Show PSCAL virtual processes and CPU ticks, refreshing until you quit\n"
             "  -d SECONDS refresh delay (default 3)\n"
@@ -16056,6 +16064,35 @@ static int smallcluePrintWorkspaceText(char *text) {
     return 0;
 }
 
+/* A path the app can use: the shell's directory isn't the app's, and may have changed by
+ * the time the app looks. NULL when it can't be made. */
+static const char *smallclueAbsolutePath(const char *path, char *absolute, size_t size) {
+    char cwd[PATH_MAX];
+    if (path[0] == '/') return path;
+    if (!getcwd(cwd, sizeof(cwd)) || snprintf(absolute, size, "%s/%s", cwd, path) >= (int)size) return NULL;
+    return absolute;
+}
+
+static int smallclueExploreCommand(int argc, char **argv) {
+    if (argc != 2 || argv[1][0] == '-') {
+        fputs("usage: explore FILE\n", stderr);
+        return 2;
+    }
+    char absolute[PATH_MAX];
+    const char *path = smallclueAbsolutePath(argv[1], absolute, sizeof(absolute));
+    if (!path || access(path, R_OK) != 0) {
+        fprintf(stderr, "explore: %s: %s\n", argv[1], strerror(path ? errno : ENAMETOOLONG));
+        return 1;
+    }
+    int rc = pscalRuntimeExplore ? pscalRuntimeExplore(path) : -ENOSYS;
+    if (rc == -ENOSYS) {
+        fputs("explore: the Code Explorer is only in the Mac app\n", stderr);
+    } else if (rc != 0) {
+        fprintf(stderr, "explore: %s: %s\n", argv[1], strerror(-rc));
+    }
+    return rc == 0 ? 0 : 1;
+}
+
 /*
  * Returns as soon as the app has accepted a request and never waits on the
  * interface for one: this runs on the shell's own thread, and a shell whose
@@ -16082,16 +16119,13 @@ static int smallclueWorkspaceCommand(int argc, char **argv) {
     }
     const char *path = argc == 4 ? argv[3] : NULL;
     char absolute[PATH_MAX];
-    /* The app can't resolve this later: the shell's directory isn't the app's,
-     * and it may have changed by then. An address isn't a path. */
-    if (path && path[0] != '/' && strncmp(path, "http://", 7) != 0 && strncmp(path, "https://", 8) != 0) {
-        char cwd[PATH_MAX];
-        if (!getcwd(cwd, sizeof(cwd)) ||
-            snprintf(absolute, sizeof(absolute), "%s/%s", cwd, path) >= (int)sizeof(absolute)) {
-            fprintf(stderr, "ws: %s: can't resolve path\n", path);
+    /* An address isn't a path. */
+    if (path && strncmp(path, "http://", 7) != 0 && strncmp(path, "https://", 8) != 0) {
+        path = smallclueAbsolutePath(path, absolute, sizeof(absolute));
+        if (!path) {
+            fprintf(stderr, "ws: %s: can't resolve path\n", argv[3]);
             return 1;
         }
-        path = absolute;
     }
     int rc = pscalRuntimeWorkspaceOpen(argv[2], path);
     if (rc == 0) {
