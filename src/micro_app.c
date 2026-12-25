@@ -977,6 +977,187 @@ void pscalMicroNotifySessionWinsize(uint64_t session_id, int cols, int rows) {
     pthread_mutex_unlock(&gMicroBridgeStateMu);
 }
 
+/* The relay takes the session's input for micro a key at a time, and the next only once micro is
+ * done with the last. The key that ends micro is so the last one taken, and what was typed after
+ * it is still in the terminal for the shell. micro's event loop says where it is through the
+ * pscal_micro_input_* calls below. */
+typedef struct MicroInputGate {
+    uint64_t session_id;
+    bool ready;          /* the event loop runs */
+    bool closed;         /* micro is ending: no more input for it */
+    uint64_t begun;      /* keys the event loop took up, and those it finished */
+    uint64_t finished;
+    struct MicroInputGate *next;
+} MicroInputGate;
+
+static pthread_mutex_t gMicroInputGateMu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t gMicroInputGateCond = PTHREAD_COND_INITIALIZER;
+static MicroInputGate *gMicroInputGates = NULL;
+
+static void microInputGateAdd(MicroInputGate *gate, uint64_t session_id) {
+    memset(gate, 0, sizeof(*gate));
+    gate->session_id = session_id;
+    pthread_mutex_lock(&gMicroInputGateMu);
+    gate->next = gMicroInputGates;
+    gMicroInputGates = gate;
+    pthread_mutex_unlock(&gMicroInputGateMu);
+}
+
+static void microInputGateRemove(MicroInputGate *gate) {
+    pthread_mutex_lock(&gMicroInputGateMu);
+    for (MicroInputGate **at = &gMicroInputGates; *at; at = &(*at)->next) {
+        if (*at == gate) {
+            *at = gate->next;
+            break;
+        }
+    }
+    pthread_mutex_unlock(&gMicroInputGateMu);
+}
+
+enum { MICRO_INPUT_READY, MICRO_INPUT_BEGUN, MICRO_INPUT_FINISHED, MICRO_INPUT_CLOSED };
+
+static void microInputGateNote(uint64_t session_id, int what) {
+    pthread_mutex_lock(&gMicroInputGateMu);
+    MicroInputGate *gate = gMicroInputGates;
+    while (gate && gate->session_id != session_id) {
+        gate = gate->next;
+    }
+    if (gate) {
+        switch (what) {
+            case MICRO_INPUT_READY: gate->ready = true; break;
+            case MICRO_INPUT_BEGUN: gate->begun++; break;
+            case MICRO_INPUT_FINISHED: gate->finished = gate->begun; break;
+            case MICRO_INPUT_CLOSED: gate->closed = true; break;
+        }
+        pthread_cond_broadcast(&gMicroInputGateCond);
+    }
+    pthread_mutex_unlock(&gMicroInputGateMu);
+}
+
+void pscal_micro_input_ready(uint64_t session_id) {
+    microInputGateNote(session_id, MICRO_INPUT_READY);
+}
+
+void pscal_micro_input_begun(uint64_t session_id) {
+    microInputGateNote(session_id, MICRO_INPUT_BEGUN);
+}
+
+void pscal_micro_input_finished(uint64_t session_id) {
+    microInputGateNote(session_id, MICRO_INPUT_FINISHED);
+}
+
+void pscal_micro_input_closed(uint64_t session_id) {
+    microInputGateNote(session_id, MICRO_INPUT_CLOSED);
+}
+
+/* Waits 10 ms at most, so the caller sees a stop. */
+static void microInputGateNapLocked(void) {
+    struct timespec until;
+    clock_gettime(CLOCK_REALTIME, &until);
+    until.tv_nsec += 10000000L;
+    if (until.tv_nsec >= 1000000000L) {
+        until.tv_nsec -= 1000000000L;
+        until.tv_sec++;
+    }
+    (void)pthread_cond_timedwait(&gMicroInputGateCond, &gMicroInputGateMu, &until);
+}
+
+/* Until micro can take a key. False once it won't take another. */
+static bool microInputGateOpen(MicroInputGate *gate, volatile sig_atomic_t *stop) {
+    pthread_mutex_lock(&gMicroInputGateMu);
+    while (!gate->closed && !*stop && (!gate->ready || gate->begun != gate->finished)) {
+        microInputGateNapLocked();
+    }
+    bool open = !gate->closed && !*stop;
+    pthread_mutex_unlock(&gMicroInputGateMu);
+    return open;
+}
+
+static uint64_t microInputGateBegun(MicroInputGate *gate) {
+    pthread_mutex_lock(&gMicroInputGateMu);
+    uint64_t begun = gate->begun;
+    pthread_mutex_unlock(&gMicroInputGateMu);
+    return begun;
+}
+
+/* Until micro takes up the key just written. A key it has no event for is given 100 ms. */
+static void microInputGateAwait(MicroInputGate *gate, uint64_t before, volatile sig_atomic_t *stop) {
+    pthread_mutex_lock(&gMicroInputGateMu);
+    for (int naps = 0; naps < 10 && gate->begun == before && !gate->closed && !*stop; naps++) {
+        microInputGateNapLocked();
+    }
+    pthread_mutex_unlock(&gMicroInputGateMu);
+}
+
+/* Which bytes make up one key: a character, an escape sequence, or a whole paste. */
+typedef struct {
+    enum { MICRO_KEY_START, MICRO_KEY_UTF8, MICRO_KEY_ESC, MICRO_KEY_CSI, MICRO_KEY_LAST } state;
+    int left;            /* bytes still to come, of a character or an old-style mouse report */
+    char csi[8];
+    size_t csi_len;
+    bool pasting;
+} MicroKeyScan;
+
+/* True when byte ends a key. */
+static bool microKeyScanByte(MicroKeyScan *scan, unsigned char byte) {
+    switch (scan->state) {
+        case MICRO_KEY_START:
+            if (byte == 0x1B) {
+                scan->state = MICRO_KEY_ESC;
+                return false;
+            }
+            if (byte >= 0xC0) {
+                scan->left = byte >= 0xF0 ? 3 : (byte >= 0xE0 ? 2 : 1);
+                scan->state = MICRO_KEY_UTF8;
+                return false;
+            }
+            return !scan->pasting;
+        case MICRO_KEY_ESC:
+            if (byte == '[') {
+                scan->csi_len = 0;
+                scan->state = MICRO_KEY_CSI;
+                return false;
+            }
+            if (byte == 'O') {
+                scan->left = 1;
+                scan->state = MICRO_KEY_LAST;
+                return false;
+            }
+            if (byte == 0x1B) {
+                return false;
+            }
+            scan->state = MICRO_KEY_START;
+            return !scan->pasting;
+        case MICRO_KEY_CSI:
+            if (byte < 0x40 || byte > 0x7E) {
+                if (scan->csi_len < sizeof(scan->csi)) {
+                    scan->csi[scan->csi_len++] = (char)byte;
+                }
+                return false;
+            }
+            if (byte == 'M' && scan->csi_len == 0) {
+                scan->left = 3;
+                scan->state = MICRO_KEY_LAST;
+                return false;
+            }
+            scan->state = MICRO_KEY_START;
+            if (byte == '~' && scan->csi_len == 3 && memcmp(scan->csi, "200", 3) == 0) {
+                scan->pasting = true;
+            } else if (byte == '~' && scan->csi_len == 3 && memcmp(scan->csi, "201", 3) == 0) {
+                scan->pasting = false;
+            }
+            return !scan->pasting;
+        case MICRO_KEY_UTF8:
+        case MICRO_KEY_LAST:
+            if (--scan->left > 0) {
+                return false;
+            }
+            scan->state = MICRO_KEY_START;
+            return !scan->pasting;
+    }
+    return true;
+}
+
 typedef struct {
     int read_fd;
     int write_fd;
@@ -991,6 +1172,7 @@ typedef struct {
     VProc *vp;
     VProcSessionStdio *session_stdio;
     volatile sig_atomic_t *stop_requested;
+    MicroInputGate *gate; /* micro's input only */
 } MicroIoBridgeThreadCtx;
 
 typedef struct {
@@ -1024,6 +1206,7 @@ typedef struct {
     MicroIoBridgeThreadCtx stdin_ctx;
     MicroIoBridgeThreadCtx output_ctx;
     MicroIoBridgeThreadCtx output_host_ctx;
+    MicroInputGate input_gate;
 } MicroHostStdioBridge;
 
 static void microHostStdioBridgeTeardown(MicroHostStdioBridge *bridge);
@@ -1138,14 +1321,24 @@ static void *microIoBridgeThreadMain(void *opaque) {
     sigaddset(&blocked, SIGPIPE);
     (void)pthread_sigmask(SIG_BLOCK, &blocked, NULL);
     unsigned char buf[4096];
+    MicroKeyScan scan;
+    memset(&scan, 0, sizeof(scan));
+    bool at_key_start = true;
     for (;;) {
         if (ctx->stop_requested && *ctx->stop_requested) {
             exit_reason = "stop-requested";
             break;
         }
-        ssize_t nr = microIoBridgeRead(ctx, buf, sizeof(buf));
+        if (ctx->gate && at_key_start && !microInputGateOpen(ctx->gate, ctx->stop_requested)) {
+            exit_reason = "input-closed";
+            break;
+        }
+        ssize_t nr = microIoBridgeRead(ctx, buf, ctx->gate ? 1 : sizeof(buf));
         if (nr < 0 && ctx->read_nonblocking &&
             (errno == EAGAIN || errno == EINTR || errno == EWOULDBLOCK)) {
+            /* Escape alone is a key too: what comes after a pause is no more of its sequence. */
+            scan.state = MICRO_KEY_START;
+            at_key_start = true;
             usleep(10000);
             continue;
         }
@@ -1158,6 +1351,7 @@ static void *microIoBridgeThreadMain(void *opaque) {
             exit_reason = "read-eof";
             break;
         }
+        uint64_t begun = ctx->gate ? microInputGateBegun(ctx->gate) : 0;
         size_t off = 0;
         while (off < (size_t)nr) {
             ssize_t nw = microIoBridgeWrite(ctx, buf + off, (size_t)nr - off);
@@ -1167,6 +1361,12 @@ static void *microIoBridgeThreadMain(void *opaque) {
                 goto cleanup;
             }
             off += (size_t)nw;
+        }
+        if (ctx->gate) {
+            at_key_start = microKeyScanByte(&scan, buf[0]);
+            if (at_key_start) {
+                microInputGateAwait(ctx->gate, begun, ctx->stop_requested);
+            }
         }
     }
 cleanup:
@@ -1573,6 +1773,8 @@ static bool microHostStdioBridgeSetup(MicroHostStdioBridge *bridge,
     bridge->stdin_ctx.vp = bridge->pty_use_shim ? bridge->vp : NULL;
     bridge->stdin_ctx.session_stdio = bridge->session_stdio;
     bridge->stdin_ctx.stop_requested = &bridge->stop_requested;
+    microInputGateAdd(&bridge->input_gate, bridge->session_id);
+    bridge->stdin_ctx.gate = &bridge->input_gate;
 
     /* Output path A: interposed writes via PTY master (when PTY exists). */
     bridge->output_ctx.read_fd = bridge->pipe_stdio_mode ? -1 : bridge->pty_master;
@@ -1697,6 +1899,7 @@ static void microHostStdioBridgeTeardown(MicroHostStdioBridge *bridge) {
         (void)pthread_join(bridge->stdin_thread, NULL);
         bridge->stdin_thread_started = false;
     }
+    microInputGateRemove(&bridge->input_gate);
     if (bridge->output_thread_started) {
         (void)pthread_join(bridge->output_thread, NULL);
         bridge->output_thread_started = false;
@@ -2342,12 +2545,11 @@ int smallclueRunMicro(int argc, char **argv) {
 #endif
 
     if (haveTty && savedIosValid && appliedRawMode) {
-        smallclueTcsetattr(ttyFd, TCSAFLUSH, &savedIos);
+        /* What was typed as micro ended is for the shell, so nothing is flushed. */
+        smallclueTcsetattr(ttyFd, TCSADRAIN, &savedIos);
         if (ttyFd != STDIN_FILENO) {
-            smallclueTcsetattr(STDIN_FILENO, TCSAFLUSH, &savedIos);
+            smallclueTcsetattr(STDIN_FILENO, TCSADRAIN, &savedIos);
         }
-        tcflush(STDIN_FILENO, TCIOFLUSH);
-        tcflush(ttyFd, TCIOFLUSH);
         if (ttyFd != STDIN_FILENO) {
             close(ttyFd);
         }

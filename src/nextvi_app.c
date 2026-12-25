@@ -444,12 +444,11 @@ static int smallclueRunEditorChild(int argc, char **argv) {
 
     if (have_tty && saved_ios_valid) {
         /* Restore both the descriptor we toggled and STDIN_FILENO in case they differ. */
-        smallclueTcsetattr(tty_fd, TCSAFLUSH, &saved_ios);
+        /* What was typed as vi ended is for the shell, so nothing is flushed. */
+        smallclueTcsetattr(tty_fd, TCSADRAIN, &saved_ios);
         if (tty_fd != STDIN_FILENO) {
-            smallclueTcsetattr(STDIN_FILENO, TCSAFLUSH, &saved_ios);
+            smallclueTcsetattr(STDIN_FILENO, TCSADRAIN, &saved_ios);
         }
-        tcflush(STDIN_FILENO, TCIOFLUSH);
-        tcflush(tty_fd, TCIOFLUSH);
         if (tty_fd != STDIN_FILENO) {
             close(tty_fd);
         }
