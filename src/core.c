@@ -301,6 +301,13 @@ static char *smallclueHostRealpathPath(const char *path, char *resolved, size_t 
     return realpath_fn(path, resolved);
 }
 
+/* The name struct stat goes by here: plain "stat" on an Intel Mac fills in an older one. */
+#if defined(__DARWIN_SUF_64_BIT_INO_T)
+#define SMALLCLUE_STAT_SYMBOL "stat" __DARWIN_SUF_64_BIT_INO_T
+#else
+#define SMALLCLUE_STAT_SYMBOL "stat"
+#endif
+
 static int smallclueHostStatPath(const char *path, struct stat *st) {
     if (!path || !st) {
         errno = EINVAL;
@@ -311,9 +318,9 @@ static int smallclueHostStatPath(const char *path, struct stat *st) {
     static bool attempted = false;
     if (!attempted) {
         attempted = true;
-        stat_fn = (SmallclueStatFn)dlsym(RTLD_NEXT, "stat");
+        stat_fn = (SmallclueStatFn)dlsym(RTLD_NEXT, SMALLCLUE_STAT_SYMBOL);
         if (!stat_fn) {
-            stat_fn = (SmallclueStatFn)dlsym(RTLD_DEFAULT, "stat");
+            stat_fn = (SmallclueStatFn)dlsym(RTLD_DEFAULT, SMALLCLUE_STAT_SYMBOL);
         }
     }
     if (!stat_fn) {
