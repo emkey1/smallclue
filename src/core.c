@@ -2516,11 +2516,132 @@ static char *smallclueGetPass(const char *prompt);
 static _Thread_local bool gSmallcluePassFromTty = false;
 #endif
 
+/* util-linux's su, whose options may stand on either side of the user name:
+ *     su [options] [-] [user [argument ...]]
+ * The arguments are the shell's, after `-c command` when there is one. */
+struct smallclueSuOptions {
+    const char *user, *command, *shell, *group;
+    bool login, preserve;
+};
+
+/* Is `arg` the long option `name`? Its value is in "--name=value" or is the next word. */
+static bool smallclueSuLongOption(const char *arg, const char *name, const char **value) {
+    size_t len = strlen(name);
+    if (strncmp(arg, "--", 2) != 0 || strncmp(arg + 2, name, len) != 0)
+        return false;
+    *value = arg[2 + len] == '=' ? arg + 2 + len + 1 : NULL;
+    return arg[2 + len] == '\0' || arg[2 + len] == '=';
+}
+
+/* 0, or the status to leave with. What is left for the shell goes to the front of `rest`. */
+static int smallclueSuParse(int argc, char **argv, struct smallclueSuOptions *o, char **rest, int *nrest) {
+    static const char usage[] = "usage: su [-lmp] [-c command] [-s shell] [-g group] [-] [user [argument ...]]\n";
+    bool named = false, no_more = false;
+    for (int i = 1; i < argc; i++) {
+        char *arg = argv[i];
+        if (no_more || arg[0] != '-' || arg[1] == '\0') {
+            if (!no_more && !named && strcmp(arg, "-") == 0) {
+                o->login = true;
+            } else if (!named) {
+                o->user = arg;
+                named = true;
+            } else {
+                rest[(*nrest)++] = arg;
+            }
+            continue;
+        }
+        if (strcmp(arg, "--") == 0) {
+            no_more = true;
+            continue;
+        }
+        const char *value = NULL;
+        const char **wants = NULL;
+        if (arg[1] == '-') {
+            if (smallclueSuLongOption(arg, "command", &value) || smallclueSuLongOption(arg, "session-command", &value))
+                wants = &o->command;
+            else if (smallclueSuLongOption(arg, "shell", &value))
+                wants = &o->shell;
+            else if (smallclueSuLongOption(arg, "group", &value))
+                wants = &o->group;
+            else if (strcmp(arg, "--login") == 0)
+                o->login = true;
+            else if (strcmp(arg, "--preserve-environment") == 0)
+                o->preserve = true;
+            else if (strcmp(arg, "--help") == 0) {
+                fputs(usage, stdout);
+                return -1;
+            } else {
+                fprintf(stderr, "su: unrecognized option '%s'\n%s", arg, usage);
+                return 1;
+            }
+        } else {
+            for (const char *c = arg + 1; *c != '\0' && wants == NULL; c++) {
+                switch (*c) {
+                    case 'l': o->login = true; continue;
+                    case 'm': case 'p': o->preserve = true; continue;
+                    case 'f': continue;   /* for csh, as util-linux has it */
+                    case 'c': wants = &o->command; break;
+                    case 's': wants = &o->shell; break;
+                    case 'g': wants = &o->group; break;
+                    default:
+                        fprintf(stderr, "su: invalid option -- '%c'\n%s", *c, usage);
+                        return 1;
+                }
+                if (c[1] != '\0')
+                    value = c + 1;
+            }
+        }
+        if (wants == NULL)
+            continue;
+        if (value == NULL && ++i < argc)
+            value = argv[i];
+        if (value == NULL) {
+            fprintf(stderr, "su: option '%s' requires an argument\n%s", arg, usage);
+            return 1;
+        }
+        *wants = value;
+    }
+    return 0;
+}
+
+/* A shell /etc/shells does not list is one its account was given to keep it from having another. */
+static bool smallclueSuShellIsRestricted(const char *shell) {
+    FILE *f = fopen("/etc/shells", "r");
+    if (f == NULL)
+        return false;
+    char line[PATH_MAX];
+    bool listed = false;
+    while (!listed && fgets(line, sizeof(line), f) != NULL) {
+        line[strcspn(line, "\n")] = '\0';
+        listed = line[0] != '#' && strcmp(line, shell) == 0;
+    }
+    fclose(f);
+    return !listed;
+}
+
+static int smallclueSuExec(int argc, char **argv, char **words);
 static int smallclueSuCommand(int argc, char **argv) {
-    const char *usage = "usage: su [-] [username] [-c command]\n";
-    const char *user = "root";
-    const char *command = NULL;
-    bool login = false;
+    /* The shell's name, "-c", the command, what is left of argv, and the end. */
+    char **words = calloc((size_t) argc + 4, sizeof(*words));
+    if (words == NULL) {
+        perror("su");
+        return 1;
+    }
+    int status = smallclueSuExec(argc, argv, words);
+    free(words);
+    return status;
+}
+
+static int smallclueSuExec(int argc, char **argv, char **words) {
+    struct smallclueSuOptions options = {.user = "root"};
+    int nrest = 0;
+    int parsed = smallclueSuParse(argc, argv, &options, words + 3, &nrest);
+    if (parsed != 0)
+        return parsed < 0 ? 0 : parsed;
+    const char *user = options.user;
+    const char *command = options.command;
+    bool login = options.login;
+    bool preserve = options.preserve && !login;
 
     /* Sentinel: Sanitize environment to prevent privilege escalation via LD_PRELOAD/PATH injection */
     unsetenv("LD_PRELOAD");
@@ -2529,33 +2650,6 @@ static int smallclueSuCommand(int argc, char **argv) {
     unsetenv("IFS");
     unsetenv("ENV");
     unsetenv("BASH_ENV");
-    setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
-
-    int arg_idx = 1;
-    if (arg_idx < argc && strcmp(argv[arg_idx], "-") == 0) {
-        login = true;
-        arg_idx++;
-    }
-
-    if (arg_idx < argc && argv[arg_idx][0] != '-') {
-        user = argv[arg_idx++];
-    }
-
-    if (arg_idx < argc) {
-        if (strcmp(argv[arg_idx], "-c") == 0) {
-            if (arg_idx + 1 >= argc) {
-                fputs(usage, stderr);
-                return 1;
-            }
-            command = argv[arg_idx + 1];
-            arg_idx += 2;
-        } else if (strcmp(argv[arg_idx], "-") == 0) {
-             if (!login) {
-                 login = true;
-                 arg_idx++;
-             }
-        }
-    }
 
     struct passwd *pw = getpwnam(user);
     if (!pw) {
@@ -2617,11 +2711,38 @@ static int smallclueSuCommand(int argc, char **argv) {
 #endif
     }
 
-    if (initgroups(user, pw->pw_gid) != 0) {
+    gid_t gid = pw->pw_gid;
+    if (options.group != NULL) {
+        if (current_uid != 0) {
+            fputs("su: only root can specify alternative groups\n", stderr);
+            return 1;
+        }
+        struct group *gr = getgrnam(options.group);
+        if (gr == NULL) {
+            fprintf(stderr, "su: group %s does not exist\n", options.group);
+            return 1;
+        }
+        gid = gr->gr_gid;
+    }
+
+    /* The shell asked for, or with -m the caller's: but an account whose own shell is not in
+     * /etc/shells has that one, unless root asks. */
+    const char *own_shell = pw->pw_shell && *pw->pw_shell ? pw->pw_shell : "/bin/sh";
+    const char *shell = options.shell;
+    if (shell == NULL && preserve)
+        shell = getenv("SHELL");
+    if (shell != NULL && *shell != '\0' && current_uid != 0 && smallclueSuShellIsRestricted(own_shell)) {
+        fprintf(stderr, "su: using restricted shell %s\n", own_shell);
+        shell = NULL;
+    }
+    if (shell == NULL || *shell == '\0')
+        shell = own_shell;
+
+    if (initgroups(user, gid) != 0) {
         perror("su: initgroups");
         return 1;
     }
-    if (setgid(pw->pw_gid) != 0) {
+    if (setgid(gid) != 0) {
         perror("su: setgid");
         return 1;
     }
@@ -2630,50 +2751,38 @@ static int smallclueSuCommand(int argc, char **argv) {
         return 1;
     }
 
-#if defined(PSCAL_TARGET_IOS)
-    /* The app's shell has no $SHELL of its own to keep. */
-    if (pw->pw_shell && *pw->pw_shell)
-        setenv("SHELL", pw->pw_shell, 1);
-#endif
-    if (login) {
+    if (!preserve) {
         setenv("HOME", pw->pw_dir, 1);
-        setenv("SHELL", pw->pw_shell, 1);
-        setenv("USER", pw->pw_name, 1);
-        setenv("LOGNAME", pw->pw_name, 1);
-        if (chdir(pw->pw_dir) != 0) {
-            fprintf(stderr, "su: warning: cannot change directory to %s: %s\n", pw->pw_dir, strerror(errno));
+        setenv("SHELL", shell, 1);
+        /* `su` to root says who came, as util-linux's does; `su -` does not. */
+        if (login || pw->pw_uid != 0) {
+            setenv("USER", pw->pw_name, 1);
+            setenv("LOGNAME", pw->pw_name, 1);
         }
     }
+    if (login && chdir(pw->pw_dir) != 0)
+        fprintf(stderr, "su: warning: cannot change directory to %s: %s\n", pw->pw_dir, strerror(errno));
 
-    const char *shell = pw->pw_shell;
-    if (!shell || !*shell) {
-        shell = "/bin/sh";
-    }
     char resolved_shell[PATH_MAX];
     if (smallclueResolveCommandPathForExec(shell, resolved_shell, sizeof(resolved_shell))) {
         shell = resolved_shell;
     }
 
-    if (command) {
-        execl(shell, shell, "-c", command, (char *)NULL);
-        perror("su: exec");
-        return 127;
-    } else {
-        const char *arg0 = shell;
-        if (login) {
-             const char *base = strrchr(shell, '/');
-             if (base) base++; else base = shell;
-             char *dashed = (char *)malloc(strlen(base) + 2);
-             if (dashed) {
-                 dashed[0] = '-';
-                 strcpy(dashed + 1, base);
-                 arg0 = dashed;
-             }
-        }
-        execl(shell, arg0, (char *)NULL);
-        perror("su: exec");
-        return 127;
+    /* words[3] on are the user's arguments. */
+    const char *base = strrchr(shell, '/');
+    char arg0[NAME_MAX + 2];
+    snprintf(arg0, sizeof(arg0), "%s%s", login ? "-" : "", base ? base + 1 : shell);
+    char **first = words + 2;
+    if (command != NULL) {
+        words[2] = (char *)command;
+        words[1] = "-c";
+        first = words;
     }
+    first[0] = arg0;
+    execv(shell, first);
+    int err = errno;
+    fprintf(stderr, "su: failed to execute %s: %s\n", shell, strerror(err));
+    return err == ENOENT ? 127 : 126;
 }
 
 /* login [-p] [-h HOST] [-f USER | USER]
@@ -4738,7 +4847,7 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
                    "  Generate SSH key pairs"},
     {"ssh-copy-id", "ssh-copy-id [-f] [-n] [-s] [-i [IDENTITY_FILE]] [USER@]HOST\n"
                     "  Install local public key(s) to remote authorized_keys"},
-    {"su", "su [-] [username] [-c command]\n"
+    {"su", "su [-lmp] [-c command] [-s shell] [-g group] [-] [user [argument ...]]\n"
            "  Change user ID or become superuser"},
     {"sudo", "sudo command [args...]\n"
              "  Execute a command as another user"},
