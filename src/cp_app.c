@@ -9,7 +9,7 @@
  * --backup/-b/-S with numbered and simple names; -v with GNU's text; for
  * cp, -r/-R, -a, -d, -L/-P/-H (following sources by default unless
  * recursive), -p and --preserve/--no-preserve (mode, ownership, nanosecond
- * timestamps, hard links), -l, -s, -x, --parents, special files recreated
+ * timestamps, hard links, extended attributes, and ACLs with the mode), -l, -s, -x, --parents, special files recreated
  * under -R, and the into-itself refusal; for mv, rename with a copy-and-
  * remove fallback across file systems, the subdirectory refusal and the
  * directory-not-empty message.
@@ -38,6 +38,7 @@
 #include <sys/stat.h>
 #include <sys/time.h>
 #include <sys/types.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #if defined(__APPLE__)
@@ -62,6 +63,8 @@ typedef struct {
     char deref;            /* 'L', 'P', 'H'; 0: by -r */
     char update;           /* 0, 'o' older, 'a' all, 'n' none, 'f' none-fail */
     bool pMode, pOwner, pTime, pLinks;
+    char pXattr;           /* 0; 'q' keep them, and a failure is not told (-a, mv); 't' told (all); 'r' an error (xattr) */
+    bool lenient;          /* mv: attributes that cannot be kept do not fail it */
     GnuBackup backup;
     const char *suffix;
     const char *targetDir;
@@ -137,7 +140,64 @@ static bool cpWithin(const char *outer, const char *inner) {
 
 /* --- Preserving attributes. --- */
 
-static void cpPreserve(Cp *c, const char *dst, const struct stat *src, bool isLink, bool created) {
+/* Following symlinks, which only ever carry attributes no program here sets. */
+#if defined(__APPLE__)
+static ssize_t cpGetx(const char *path, const char *name, void *value, size_t size) {
+    return getxattr(path, name, value, size, 0, 0);
+}
+static ssize_t cpListx(const char *path, char *names, size_t size) {
+    return listxattr(path, names, size, 0);
+}
+static int cpSetx(const char *path, const char *name, const void *value, size_t size) {
+    return setxattr(path, name, value, size, 0, 0);
+}
+#else
+#define cpGetx getxattr
+#define cpListx listxattr
+#define cpSetx(path, name, value, size) setxattr(path, name, value, size, 0)
+#endif
+#define CP_ACL "system.posix_acl_"
+
+/* Everything but the ACLs, which go with the mode, and the label SELinux gives a new file.
+ * After the owner, whose change takes a file's capabilities away. */
+static void cpXattrs(Cp *c, const char *src, const char *dst) {
+    ssize_t len = cpListx(src, NULL, 0);
+    char *names = len > 0 ? (char *)malloc((size_t)len) : NULL;
+    if (names) len = cpListx(src, names, (size_t)len);
+    for (char *name = names; names && len > 0 && name < names + len; name += strlen(name) + 1) {
+        if (!strncmp(name, CP_ACL, strlen(CP_ACL)) || !strcmp(name, "security.selinux")) continue;
+        ssize_t size = cpGetx(src, name, NULL, 0);
+        char *value = size >= 0 ? (char *)malloc((size_t)size + 1) : NULL;
+        if (value) size = cpGetx(src, name, value, (size_t)size);
+        if ((!value || size < 0 || cpSetx(dst, name, value, (size_t)size) != 0) && c->pXattr != 'q' &&
+                (c->pXattr == 'r' || (errno != ENOTSUP && errno != EOPNOTSUPP))) {
+            char q[4096], q2[512];
+            int err = errno;
+            fprintf(stderr, "%s: setting attribute %s for %s: %s\n", c->prog, cpQ(name, q2, sizeof(q2)),
+                    cpQ(dst, q, sizeof(q)), strerror(err));
+            if (c->pXattr == 'r') c->status = 1;
+        }
+        free(value);
+    }
+    free(names);
+}
+
+/* The source's ACL, which is part of its mode. One the copy's directory gave it stays, under the
+ * mode's mask, when the source has none: so it does with GNU's. */
+static void cpAcl(Cp *c, const char *src, const char *dst, const char *name) {
+    ssize_t size = cpGetx(src, name, NULL, 0);
+    if (size < 0) return;
+    char *acl = (char *)malloc((size_t)size + 1);
+    if (acl) size = cpGetx(src, name, acl, (size_t)size);
+    if (!acl || size < 0 || cpSetx(dst, name, acl, (size_t)size) != 0) {
+        char q[4096];
+        fprintf(stderr, "%s: preserving permissions for %s: %s\n", c->prog, cpQ(dst, q, sizeof(q)), strerror(errno));
+        if (!c->lenient) c->status = 1;
+    }
+    free(acl);
+}
+
+static void cpPreserve(Cp *c, const char *srcPath, const char *dst, const struct stat *src, bool isLink, bool created) {
     if (c->pOwner && (isLink ? lchown(dst, src->st_uid, src->st_gid) : chown(dst, src->st_uid, src->st_gid)) != 0) {
         /* Not being root is not an error worth reporting, as in GNU. */
         if (errno != EPERM && errno != EINVAL) {
@@ -146,7 +206,12 @@ static void cpPreserve(Cp *c, const char *dst, const struct stat *src, bool isLi
         }
     }
     if (!isLink) {
-        if (c->pMode) (void)chmod(dst, src->st_mode & 07777);
+        if (c->pXattr) cpXattrs(c, srcPath, dst);
+        if (c->pMode) {
+            (void)chmod(dst, src->st_mode & 07777);
+            cpAcl(c, srcPath, dst, CP_ACL "access");
+            if (S_ISDIR(src->st_mode)) cpAcl(c, srcPath, dst, CP_ACL "default");
+        }
         else if (created && S_ISDIR(src->st_mode)) (void)chmod(dst, src->st_mode & 0777 & ~c->umask);
     }
     if (c->pTime) {
@@ -284,7 +349,7 @@ static bool cpDir(Cp *c, const char *srcDisp, const char *src, const char *dstDi
         }
         free(names);
     }
-    cpPreserve(c, dst, st, false, created);
+    cpPreserve(c, src, dst, st, false, created);
     return ok;
 }
 
@@ -466,7 +531,7 @@ static bool cpCopy(Cp *c, const char *srcDisp, const char *src, const char *dstD
                 c->nlinks++;
             }
         }
-        if (ok) cpPreserve(c, dst, &st, isLink, !dstExists);
+        if (ok) cpPreserve(c, src, dst, &st, isLink, !dstExists);
     }
 done:
     if (ok && c->mvVerbose && !linkedCopy) {
@@ -596,6 +661,8 @@ static bool cpMove(Cp *c, const char *srcDisp, const char *src, const char *dstD
             sub.recursive = true;
             sub.deref = 'P';
             sub.pMode = sub.pOwner = sub.pTime = sub.pLinks = true;
+            sub.pXattr = 'q';
+            sub.lenient = true;
             sub.verbose = false;
             sub.mvVerbose = c->verbose;
             sub.interactive = sub.noClobber = false;
@@ -712,8 +779,12 @@ static bool cpAttrs(Cp *c, const char *list, bool on, const char *opt) {
         else if (!strcmp(a, "ownership")) c->pOwner = on;
         else if (!strcmp(a, "timestamps")) c->pTime = on;
         else if (!strcmp(a, "links")) c->pLinks = on;
-        else if (!strcmp(a, "context") || !strcmp(a, "xattr")) {}
-        else if (!strcmp(a, "all")) c->pMode = c->pOwner = c->pTime = c->pLinks = on;
+        else if (!strcmp(a, "context")) {}
+        else if (!strcmp(a, "xattr")) c->pXattr = on ? 'r' : 0;
+        else if (!strcmp(a, "all")) {
+            c->pMode = c->pOwner = c->pTime = c->pLinks = on;
+            if (!on || c->pXattr != 'r') c->pXattr = on ? 't' : 0;
+        }
         else {
             char q[512], q2[64];
             fprintf(stderr, "%s: invalid argument %s for %s\nValid arguments are:\n", c->prog, gnuQuoteLocale(a, q, sizeof(q)),
@@ -751,7 +822,9 @@ static const CpLong cpLongs[] = {
 /* A single-letter option (also what the long ones mean). */
 static void cpShort(Cp *c, char ch, bool *makeBackup) {
     switch (ch) {
-    case 'a': c->recursive = true; c->deref = 'P'; c->pMode = c->pOwner = c->pTime = c->pLinks = true; break;
+    case 'a': c->recursive = true; c->deref = 'P'; c->pMode = c->pOwner = c->pTime = c->pLinks = true;
+              if (!c->pXattr) c->pXattr = 'q';
+              break;
     case 'b': *makeBackup = true; break;
     case 'd': c->deref = 'P'; c->pLinks = true; break;
     case 'f': c->force = true; c->interactive = false; c->noClobber = false; break;

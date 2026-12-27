@@ -52,6 +52,7 @@
 #include "nohup_app.h"
 #include "cmp_app.h"
 #include "init_app.h"
+#include "ps_app.h"
 #include "utmp_rec.h"
 #include "who_app.h"
 #include "login_apps.h"
@@ -2538,11 +2539,132 @@ static char *smallclueGetPass(const char *prompt);
 static _Thread_local bool gSmallcluePassFromTty = false;
 #endif
 
+/* util-linux's su, whose options may stand on either side of the user name:
+ *     su [options] [-] [user [argument ...]]
+ * The arguments are the shell's, after `-c command` when there is one. */
+struct smallclueSuOptions {
+    const char *user, *command, *shell, *group;
+    bool login, preserve;
+};
+
+/* Is `arg` the long option `name`? Its value is in "--name=value" or is the next word. */
+static bool smallclueSuLongOption(const char *arg, const char *name, const char **value) {
+    size_t len = strlen(name);
+    if (strncmp(arg, "--", 2) != 0 || strncmp(arg + 2, name, len) != 0)
+        return false;
+    *value = arg[2 + len] == '=' ? arg + 2 + len + 1 : NULL;
+    return arg[2 + len] == '\0' || arg[2 + len] == '=';
+}
+
+/* 0, or the status to leave with. What is left for the shell goes to the front of `rest`. */
+static int smallclueSuParse(int argc, char **argv, struct smallclueSuOptions *o, char **rest, int *nrest) {
+    static const char usage[] = "usage: su [-lmp] [-c command] [-s shell] [-g group] [-] [user [argument ...]]\n";
+    bool named = false, no_more = false;
+    for (int i = 1; i < argc; i++) {
+        char *arg = argv[i];
+        if (no_more || arg[0] != '-' || arg[1] == '\0') {
+            if (!no_more && !named && strcmp(arg, "-") == 0) {
+                o->login = true;
+            } else if (!named) {
+                o->user = arg;
+                named = true;
+            } else {
+                rest[(*nrest)++] = arg;
+            }
+            continue;
+        }
+        if (strcmp(arg, "--") == 0) {
+            no_more = true;
+            continue;
+        }
+        const char *value = NULL;
+        const char **wants = NULL;
+        if (arg[1] == '-') {
+            if (smallclueSuLongOption(arg, "command", &value) || smallclueSuLongOption(arg, "session-command", &value))
+                wants = &o->command;
+            else if (smallclueSuLongOption(arg, "shell", &value))
+                wants = &o->shell;
+            else if (smallclueSuLongOption(arg, "group", &value))
+                wants = &o->group;
+            else if (strcmp(arg, "--login") == 0)
+                o->login = true;
+            else if (strcmp(arg, "--preserve-environment") == 0)
+                o->preserve = true;
+            else if (strcmp(arg, "--help") == 0) {
+                fputs(usage, stdout);
+                return -1;
+            } else {
+                fprintf(stderr, "su: unrecognized option '%s'\n%s", arg, usage);
+                return 1;
+            }
+        } else {
+            for (const char *c = arg + 1; *c != '\0' && wants == NULL; c++) {
+                switch (*c) {
+                    case 'l': o->login = true; continue;
+                    case 'm': case 'p': o->preserve = true; continue;
+                    case 'f': continue;   /* for csh, as util-linux has it */
+                    case 'c': wants = &o->command; break;
+                    case 's': wants = &o->shell; break;
+                    case 'g': wants = &o->group; break;
+                    default:
+                        fprintf(stderr, "su: invalid option -- '%c'\n%s", *c, usage);
+                        return 1;
+                }
+                if (c[1] != '\0')
+                    value = c + 1;
+            }
+        }
+        if (wants == NULL)
+            continue;
+        if (value == NULL && ++i < argc)
+            value = argv[i];
+        if (value == NULL) {
+            fprintf(stderr, "su: option '%s' requires an argument\n%s", arg, usage);
+            return 1;
+        }
+        *wants = value;
+    }
+    return 0;
+}
+
+/* A shell /etc/shells does not list is one its account was given to keep it from having another. */
+static bool smallclueSuShellIsRestricted(const char *shell) {
+    FILE *f = fopen("/etc/shells", "r");
+    if (f == NULL)
+        return false;
+    char line[PATH_MAX];
+    bool listed = false;
+    while (!listed && fgets(line, sizeof(line), f) != NULL) {
+        line[strcspn(line, "\n")] = '\0';
+        listed = line[0] != '#' && strcmp(line, shell) == 0;
+    }
+    fclose(f);
+    return !listed;
+}
+
+static int smallclueSuExec(int argc, char **argv, char **words);
 static int smallclueSuCommand(int argc, char **argv) {
-    const char *usage = "usage: su [-] [username] [-c command]\n";
-    const char *user = "root";
-    const char *command = NULL;
-    bool login = false;
+    /* The shell's name, "-c", the command, what is left of argv, and the end. */
+    char **words = calloc((size_t) argc + 4, sizeof(*words));
+    if (words == NULL) {
+        perror("su");
+        return 1;
+    }
+    int status = smallclueSuExec(argc, argv, words);
+    free(words);
+    return status;
+}
+
+static int smallclueSuExec(int argc, char **argv, char **words) {
+    struct smallclueSuOptions options = {.user = "root"};
+    int nrest = 0;
+    int parsed = smallclueSuParse(argc, argv, &options, words + 3, &nrest);
+    if (parsed != 0)
+        return parsed < 0 ? 0 : parsed;
+    const char *user = options.user;
+    const char *command = options.command;
+    bool login = options.login;
+    bool preserve = options.preserve && !login;
 
     /* Sentinel: Sanitize environment to prevent privilege escalation via LD_PRELOAD/PATH injection */
     unsetenv("LD_PRELOAD");
@@ -2551,33 +2673,6 @@ static int smallclueSuCommand(int argc, char **argv) {
     unsetenv("IFS");
     unsetenv("ENV");
     unsetenv("BASH_ENV");
-    setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
-
-    int arg_idx = 1;
-    if (arg_idx < argc && strcmp(argv[arg_idx], "-") == 0) {
-        login = true;
-        arg_idx++;
-    }
-
-    if (arg_idx < argc && argv[arg_idx][0] != '-') {
-        user = argv[arg_idx++];
-    }
-
-    if (arg_idx < argc) {
-        if (strcmp(argv[arg_idx], "-c") == 0) {
-            if (arg_idx + 1 >= argc) {
-                fputs(usage, stderr);
-                return 1;
-            }
-            command = argv[arg_idx + 1];
-            arg_idx += 2;
-        } else if (strcmp(argv[arg_idx], "-") == 0) {
-             if (!login) {
-                 login = true;
-                 arg_idx++;
-             }
-        }
-    }
 
     struct passwd *pw = getpwnam(user);
     if (!pw) {
@@ -2639,11 +2734,38 @@ static int smallclueSuCommand(int argc, char **argv) {
 #endif
     }
 
-    if (initgroups(user, pw->pw_gid) != 0) {
+    gid_t gid = pw->pw_gid;
+    if (options.group != NULL) {
+        if (current_uid != 0) {
+            fputs("su: only root can specify alternative groups\n", stderr);
+            return 1;
+        }
+        struct group *gr = getgrnam(options.group);
+        if (gr == NULL) {
+            fprintf(stderr, "su: group %s does not exist\n", options.group);
+            return 1;
+        }
+        gid = gr->gr_gid;
+    }
+
+    /* The shell asked for, or with -m the caller's: but an account whose own shell is not in
+     * /etc/shells has that one, unless root asks. */
+    const char *own_shell = pw->pw_shell && *pw->pw_shell ? pw->pw_shell : "/bin/sh";
+    const char *shell = options.shell;
+    if (shell == NULL && preserve)
+        shell = getenv("SHELL");
+    if (shell != NULL && *shell != '\0' && current_uid != 0 && smallclueSuShellIsRestricted(own_shell)) {
+        fprintf(stderr, "su: using restricted shell %s\n", own_shell);
+        shell = NULL;
+    }
+    if (shell == NULL || *shell == '\0')
+        shell = own_shell;
+
+    if (initgroups(user, gid) != 0) {
         perror("su: initgroups");
         return 1;
     }
-    if (setgid(pw->pw_gid) != 0) {
+    if (setgid(gid) != 0) {
         perror("su: setgid");
         return 1;
     }
@@ -2652,50 +2774,38 @@ static int smallclueSuCommand(int argc, char **argv) {
         return 1;
     }
 
-#if defined(PSCAL_TARGET_IOS)
-    /* The app's shell has no $SHELL of its own to keep. */
-    if (pw->pw_shell && *pw->pw_shell)
-        setenv("SHELL", pw->pw_shell, 1);
-#endif
-    if (login) {
+    if (!preserve) {
         setenv("HOME", pw->pw_dir, 1);
-        setenv("SHELL", pw->pw_shell, 1);
-        setenv("USER", pw->pw_name, 1);
-        setenv("LOGNAME", pw->pw_name, 1);
-        if (chdir(pw->pw_dir) != 0) {
-            fprintf(stderr, "su: warning: cannot change directory to %s: %s\n", pw->pw_dir, strerror(errno));
+        setenv("SHELL", shell, 1);
+        /* `su` to root says who came, as util-linux's does; `su -` does not. */
+        if (login || pw->pw_uid != 0) {
+            setenv("USER", pw->pw_name, 1);
+            setenv("LOGNAME", pw->pw_name, 1);
         }
     }
+    if (login && chdir(pw->pw_dir) != 0)
+        fprintf(stderr, "su: warning: cannot change directory to %s: %s\n", pw->pw_dir, strerror(errno));
 
-    const char *shell = pw->pw_shell;
-    if (!shell || !*shell) {
-        shell = "/bin/sh";
-    }
     char resolved_shell[PATH_MAX];
     if (smallclueResolveCommandPathForExec(shell, resolved_shell, sizeof(resolved_shell))) {
         shell = resolved_shell;
     }
 
-    if (command) {
-        execl(shell, shell, "-c", command, (char *)NULL);
-        perror("su: exec");
-        return 127;
-    } else {
-        const char *arg0 = shell;
-        if (login) {
-             const char *base = strrchr(shell, '/');
-             if (base) base++; else base = shell;
-             char *dashed = (char *)malloc(strlen(base) + 2);
-             if (dashed) {
-                 dashed[0] = '-';
-                 strcpy(dashed + 1, base);
-                 arg0 = dashed;
-             }
-        }
-        execl(shell, arg0, (char *)NULL);
-        perror("su: exec");
-        return 127;
+    /* words[3] on are the user's arguments. */
+    const char *base = strrchr(shell, '/');
+    char arg0[NAME_MAX + 2];
+    snprintf(arg0, sizeof(arg0), "%s%s", login ? "-" : "", base ? base + 1 : shell);
+    char **first = words + 2;
+    if (command != NULL) {
+        words[2] = (char *)command;
+        words[1] = "-c";
+        first = words;
     }
+    first[0] = arg0;
+    execv(shell, first);
+    int err = errno;
+    fprintf(stderr, "su: failed to execute %s: %s\n", shell, strerror(err));
+    return err == ENOENT ? 127 : 126;
 }
 
 /* login [-p] [-h HOST] [-f USER | USER]
@@ -4679,13 +4789,14 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
 #else
              "  Power off the system"},
 #endif
-    {"ps", "ps [-e|-A|-a] [-f] [-p PID[,PID...]] [-u USER[,USER...]]\n"
-           "  Show process list (all processes are always shown; -e/-A/-a\n"
-           "  are accepted for compatibility). Also accepts bundled BSD-style\n"
-           "  flags without a leading dash, e.g. `ps aux`, `ps ef`.\n"
-           "  -f: full format, adds a STAT (state) column\n"
-           "  -p PID[,PID...]: only show the given PID(s)\n"
-           "  -u USER[,USER...]: only show processes owned by the given user(s)"},
+    {"ps", "ps [OPTION]...\n"
+           "  The processes on this terminal, or those asked for, with procps's\n"
+           "  options: `ps aux`, `ps -ef`, `ps -C NAME -o pid=`, `ps --sort -rss`,\n"
+           "  `ps axf`. `ps --help` lists them.\n"
+           "  -e: all; a: also other users'; x: also without a terminal\n"
+           "  -p PID, --ppid PID, -C NAME, -u USER, -t TTY: only those\n"
+           "  -f, -l, -j, u, l, j, v, s: layouts; -o COLUMN[=HEADER],...: your own\n"
+           "  --sort [+|-]COLUMN; f, --forest: a tree; -L, -T: threads"},
     {"pwd", "pwd\n"
             "  Print working directory"},
     {"reboot", "reboot [-f]\n"
@@ -4765,7 +4876,7 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
                    "  Generate SSH key pairs"},
     {"ssh-copy-id", "ssh-copy-id [-f] [-n] [-s] [-i [IDENTITY_FILE]] [USER@]HOST\n"
                     "  Install local public key(s) to remote authorized_keys"},
-    {"su", "su [-] [username] [-c command]\n"
+    {"su", "su [-lmp] [-c command] [-s shell] [-g group] [-] [user [argument ...]]\n"
            "  Change user ID or become superuser"},
     {"sudo", "sudo command [args...]\n"
              "  Execute a command as another user"},
@@ -5215,239 +5326,6 @@ static ssize_t smallclueGetlineStream(char **line, size_t *cap, FILE *stream, in
     return len;
 }
 
-typedef struct {
-    int pid;
-    int ppid;
-    int pgid;
-    int sid;
-    long nice;
-    uid_t uid;
-    char state;
-    char *comm;      /* the executable name alone, as -o comm wants */
-    char *command;   /* the full command line */
-} SmallcluePsEntry;
-
-/* -o names a column set. mariadbd-safe and the wsrep scripts both use it --
- * `ps -o nice -p $$` and `ps -o 'pgid=' $$` -- and a trailing '=' replaces the
- * header, with an empty one meaning "no header line at all", which is how the
- * second of those gets a bare number to feed to grep. */
-typedef enum {
-    PS_COL_PID, PS_COL_PPID, PS_COL_PGID, PS_COL_SID, PS_COL_USER,
-    PS_COL_UID, PS_COL_COMM, PS_COL_ARGS, PS_COL_STATE, PS_COL_NICE
-} SmallcluePsColumnKind;
-
-typedef struct {
-    SmallcluePsColumnKind kind;
-    char header[32];
-    int minWidth;       /* ps pads to a per-field minimum, header or not */
-    bool headerGiven;   /* an explicit name=... was supplied */
-} SmallcluePsColumn;
-
-static void smallcluePsFormatCell(const SmallcluePsEntry *e, SmallcluePsColumnKind kind,
-                                  char *buf, size_t bufsize) {
-    switch (kind) {
-        case PS_COL_PID:   snprintf(buf, bufsize, "%d", e->pid); break;
-        case PS_COL_PPID:  snprintf(buf, bufsize, "%d", e->ppid); break;
-        case PS_COL_PGID:  snprintf(buf, bufsize, "%d", e->pgid); break;
-        case PS_COL_SID:   snprintf(buf, bufsize, "%d", e->sid); break;
-        case PS_COL_UID:   snprintf(buf, bufsize, "%d", (int) e->uid); break;
-        case PS_COL_NICE:  snprintf(buf, bufsize, "%ld", e->nice); break;
-        case PS_COL_STATE: snprintf(buf, bufsize, "%c", e->state); break;
-        case PS_COL_COMM:  snprintf(buf, bufsize, "%s", e->comm ? e->comm : "?"); break;
-        case PS_COL_ARGS:  snprintf(buf, bufsize, "%s", e->command ? e->command : "?"); break;
-        case PS_COL_USER: {
-            struct passwd *pw = getpwuid(e->uid);
-            if (pw) snprintf(buf, bufsize, "%s", pw->pw_name);
-            else snprintf(buf, bufsize, "%d", (int) e->uid);
-            break;
-        }
-    }
-}
-
-static bool smallcluePsParseColumn(const char *spec, SmallcluePsColumn *out);
-
-/* Splits a -o list on commas and appends each column, naming the first one it
- * does not know exactly as ps does. */
-static bool smallcluePsAddColumns(const char *list, SmallcluePsColumn *columns,
-                                  size_t *count, size_t capacity) {
-    char *copy = strdup(list);
-    if (!copy) {
-        return false;
-    }
-    bool ok = true;
-    char *save = NULL;
-    for (char *tok = strtok_r(copy, ",", &save); tok; tok = strtok_r(NULL, ",", &save)) {
-        if (*count >= capacity) {
-            break;
-        }
-        if (!smallcluePsParseColumn(tok, &columns[*count])) {
-            fprintf(stderr, "ps: unknown user-defined format specifier \"%s\"\n", tok);
-            ok = false;
-            break;
-        }
-        (*count)++;
-    }
-    free(copy);
-    return ok;
-}
-
-static bool smallcluePsParseColumn(const char *spec, SmallcluePsColumn *out) {
-    char name[64];
-    const char *eq = strchr(spec, '=');
-    size_t nameLen = eq ? (size_t) (eq - spec) : strlen(spec);
-    if (nameLen >= sizeof(name)) {
-        return false;
-    }
-    memcpy(name, spec, nameLen);
-    name[nameLen] = '\0';
-
-    /* The minimum widths are ps's own, measured against procps rather than
-     * guessed: `ps -o pgid= -p 1` pads to five even with the header blanked,
-     * which is the shape wsrep_sst_common uses. */
-    static const struct {
-        const char *name; SmallcluePsColumnKind kind; const char *header; int width;
-    } kKnown[] = {
-        { "pid",     PS_COL_PID,   "PID",     5 },
-        { "ppid",    PS_COL_PPID,  "PPID",    5 },
-        { "pgid",    PS_COL_PGID,  "PGID",    5 },
-        { "pgrp",    PS_COL_PGID,  "PGRP",    5 },
-        { "sid",     PS_COL_SID,   "SID",     5 },
-        { "sess",    PS_COL_SID,   "SESS",    5 },
-        { "session", PS_COL_SID,   "SESS",    5 },
-        { "user",    PS_COL_USER,  "USER",    4 },
-        { "ruser",   PS_COL_USER,  "RUSER",   5 },
-        { "uid",     PS_COL_UID,   "UID",     5 },
-        { "comm",    PS_COL_COMM,  "COMMAND", 7 },
-        { "ucomm",   PS_COL_COMM,  "COMMAND", 7 },
-        { "cmd",     PS_COL_ARGS,  "CMD",     3 },
-        { "args",    PS_COL_ARGS,  "COMMAND", 7 },
-        { "command", PS_COL_ARGS,  "COMMAND", 7 },
-        { "stat",    PS_COL_STATE, "STAT",    4 },
-        { "state",   PS_COL_STATE, "S",       1 },
-        { "s",       PS_COL_STATE, "S",       1 },
-        { "nice",    PS_COL_NICE,  "NI",      3 },
-        { "ni",      PS_COL_NICE,  "NI",      3 },
-    };
-    for (size_t i = 0; i < sizeof(kKnown) / sizeof(kKnown[0]); ++i) {
-        if (strcmp(name, kKnown[i].name) == 0) {
-            out->kind = kKnown[i].kind;
-            out->minWidth = kKnown[i].width;
-            out->headerGiven = (eq != NULL);
-            snprintf(out->header, sizeof(out->header), "%s",
-                     eq ? eq + 1 : kKnown[i].header);
-            return true;
-        }
-    }
-    return false;
-}
-
-#if !defined(PSCAL_TARGET_IOS)
-static int smallcluePsCompare(const void *a, const void *b) {
-    const SmallcluePsEntry *pa = (const SmallcluePsEntry *)a;
-    const SmallcluePsEntry *pb = (const SmallcluePsEntry *)b;
-    return pa->pid - pb->pid;
-}
-
-static bool smallcluePsParsePidList(const char *s, int **out, size_t *out_count) {
-    size_t cap = 8, count = 0;
-    int *arr = (int *)malloc(cap * sizeof(int));
-    if (!arr) return false;
-    const char *p = s;
-    while (*p) {
-        char *end = NULL;
-        long v = strtol(p, &end, 10);
-        if (end == p) {
-            free(arr);
-            return false;
-        }
-        if (count == cap) {
-            cap *= 2;
-            int *resized = (int *)realloc(arr, cap * sizeof(int));
-            if (!resized) {
-                free(arr);
-                return false;
-            }
-            arr = resized;
-        }
-        arr[count++] = (int)v;
-        p = end;
-        if (*p == ',') {
-            p++;
-        } else if (*p != '\0') {
-            free(arr);
-            return false;
-        }
-    }
-    if (count == 0) {
-        free(arr);
-        return false;
-    }
-    *out = arr;
-    *out_count = count;
-    return true;
-}
-
-static bool smallcluePsParseUserList(const char *s, uid_t **out, size_t *out_count) {
-    char *copy = strdup(s);
-    if (!copy) return false;
-    size_t cap = 8, count = 0;
-    uid_t *arr = (uid_t *)malloc(cap * sizeof(uid_t));
-    if (!arr) {
-        free(copy);
-        return false;
-    }
-    char *saveptr = NULL;
-    for (char *tok = strtok_r(copy, ",", &saveptr); tok; tok = strtok_r(NULL, ",", &saveptr)) {
-        uid_t uid;
-        bool resolved = false;
-        if (*tok && strspn(tok, "0123456789") == strlen(tok)) {
-            uid = (uid_t)strtoul(tok, NULL, 10);
-            resolved = true;
-        } else {
-            struct passwd *pw = getpwnam(tok);
-            if (pw) {
-                uid = pw->pw_uid;
-                resolved = true;
-            }
-        }
-        if (!resolved) continue;
-        if (count == cap) {
-            cap *= 2;
-            uid_t *resized = (uid_t *)realloc(arr, cap * sizeof(uid_t));
-            if (!resized) {
-                free(arr);
-                free(copy);
-                return false;
-            }
-            arr = resized;
-        }
-        arr[count++] = uid;
-    }
-    free(copy);
-    if (count == 0) {
-        free(arr);
-        return false;
-    }
-    *out = arr;
-    *out_count = count;
-    return true;
-}
-
-static bool smallcluePsPidMatches(const int *pids, size_t count, int pid) {
-    for (size_t i = 0; i < count; ++i) {
-        if (pids[i] == pid) return true;
-    }
-    return false;
-}
-
-static bool smallcluePsUidMatches(const uid_t *uids, size_t count, uid_t uid) {
-    for (size_t i = 0; i < count; ++i) {
-        if (uids[i] == uid) return true;
-    }
-    return false;
-}
-#endif
-
 static int smallcluePsCommand(int argc, char **argv) {
 #if defined(PSCAL_TARGET_IOS)
     (void)argc;
@@ -5499,375 +5377,17 @@ static int smallcluePsCommand(int argc, char **argv) {
     free(snaps);
     return 0;
 #else
-    bool fullFormat = false;
-    int *filterPids = NULL;
-    size_t filterPidCount = 0;
-    uid_t *filterUids = NULL;
-    size_t filterUidCount = 0;
-    SmallcluePsColumn columns[16];
-    size_t columnCount = 0;
-
-    for (int i = 1; i < argc; ++i) {
-        const char *arg = argv[i];
-        if (!arg || !*arg) continue;
-        if (strcmp(arg, "-o") == 0 || strcmp(arg, "--format") == 0 ||
-            (strncmp(arg, "-o", 2) == 0 && arg[2] != '\0')) {
-            const char *list = (arg[2] != '\0' && arg[1] == 'o') ? arg + 2
-                             : (i + 1 < argc ? argv[++i] : NULL);
-            if (!list) {
-                fprintf(stderr, "ps: -o requires a format list\n");
-                free(filterPids); free(filterUids);
-                return 1;
-            }
-            if (!smallcluePsAddColumns(list, columns, &columnCount,
-                                       sizeof(columns) / sizeof(columns[0]))) {
-                free(filterPids);
-                free(filterUids);
-                return 1;
-            }
-            continue;
-        }
-        if (strcmp(arg, "-p") == 0 || strcmp(arg, "--pid") == 0) {
-            if (i + 1 >= argc || !smallcluePsParsePidList(argv[i + 1], &filterPids, &filterPidCount)) {
-                fprintf(stderr, "ps: invalid or missing argument to -p\n");
-                free(filterPids);
-                free(filterUids);
-                return 1;
-            }
-            i++;
-            continue;
-        }
-        if (strncmp(arg, "-p", 2) == 0 && isdigit((unsigned char)arg[2])) {
-            if (!smallcluePsParsePidList(arg + 2, &filterPids, &filterPidCount)) {
-                fprintf(stderr, "ps: invalid argument to -p\n");
-                free(filterPids);
-                free(filterUids);
-                return 1;
-            }
-            continue;
-        }
-        if (strcmp(arg, "-u") == 0 || strcmp(arg, "--user") == 0) {
-            if (i + 1 >= argc || !smallcluePsParseUserList(argv[i + 1], &filterUids, &filterUidCount)) {
-                fprintf(stderr, "ps: invalid or missing argument to -u\n");
-                free(filterPids);
-                free(filterUids);
-                return 1;
-            }
-            i++;
-            continue;
-        }
-        if (strncmp(arg, "-u", 2) == 0 && arg[2] != '\0') {
-            if (!smallcluePsParseUserList(arg + 2, &filterUids, &filterUidCount)) {
-                fprintf(stderr, "ps: invalid argument to -u\n");
-                free(filterPids);
-                free(filterUids);
-                return 1;
-            }
-            continue;
-        }
-        /* Bundled single-char flags, with or without a leading '-' -- real
-         * ps accepts both `ps -ef` and the BSD-legacy `ps aux` spelling,
-         * and the latter is arguably the single most common invocation
-         * in the wild. */
-        // A bare number is a PID, not a flag bundle. `ps -o 'pgid=' $$` is
-        // how wsrep_sst_common asks for its own process group, and parsing the
-        // pid as options rejected it with "unsupported option '1'". Digits and
-        // commas only, so `ps aux` is untouched.
-        if (arg[0] != '-' && strspn(arg, "0123456789,") == strlen(arg)) {
-            if (!smallcluePsParsePidList(arg, &filterPids, &filterPidCount)) {
-                fprintf(stderr, "ps: invalid process id '%s'\n", arg);
-                free(filterPids);
-                free(filterUids);
-                return 1;
-            }
-            continue;
-        }
-        const char *flags = (arg[0] == '-') ? arg + 1 : arg;
-        bool recognized = (*flags != '\0');
-        for (const char *fc = flags; recognized && *fc; ++fc) {
-            switch (*fc) {
-                case 'e': case 'E':
-                case 'A': case 'a':
-                case 'x': case 'w': case 'W':
-                    break; /* show-all / no-controlling-tty / wide -- already the default here */
-                case 'f':
-                    fullFormat = true;
-                    break;
-                case 'u': case 'U':
-                    break; /* user-oriented format -- USER column is always shown */
-                case 'o': {
-                    /* `ps -eo pid,comm` bundles the format flag with the
-                     * selection ones, so the list is whatever follows 'o' in
-                     * this token, or the next argument when nothing does. */
-                    const char *list = (fc[1] != '\0') ? fc + 1
-                                     : (i + 1 < argc ? argv[++i] : NULL);
-                    if (!list || !smallcluePsAddColumns(list, columns, &columnCount,
-                                                        sizeof(columns) / sizeof(columns[0]))) {
-                        if (list) {
-                            /* smallcluePsAddColumns already named the bad one. */
-                        } else {
-                            fprintf(stderr, "ps: -o requires a format list\n");
-                        }
-                        free(filterPids);
-                        free(filterUids);
-                        return 1;
-                    }
-                    fc = flags + strlen(flags) - 1; /* the rest was the list */
-                    break;
-                }
-                default:
-                    recognized = false;
-                    break;
-            }
-        }
-        if (!recognized) {
-            fprintf(stderr, "ps: unsupported option '%s'\n", arg);
-            free(filterPids);
-            free(filterUids);
-            return 1;
-        }
+    bool no_proc = false;
+    int status = smallcluePsMain(argc, argv, smallclueColourWanted(), &no_proc);
+    if (no_proc) {
+        /* No /proc to read (a plain macOS build): this process, at least. */
+        struct passwd *pw = getpwuid(getuid());
+        printf("  PID   PPID USER     COMMAND\n");
+        printf("%5d %6d %-8s %s\n", (int)getpid(), (int)getppid(), pw ? pw->pw_name : "?",
+               argv && argv[0] ? argv[0] : "ps");
+        status = 0;
     }
-
-    DIR *dir = opendir("/proc");
-    if (dir) {
-        SmallcluePsEntry *entries = NULL;
-        size_t count = 0;
-        size_t capacity = 0;
-        struct dirent *ent;
-
-        while ((ent = readdir(dir)) != NULL) {
-            if (!isdigit(ent->d_name[0])) continue;
-
-            int pid = atoi(ent->d_name);
-            if (filterPidCount > 0 && !smallcluePsPidMatches(filterPids, filterPidCount, pid)) {
-                continue;
-            }
-            char path[PATH_MAX];
-
-            snprintf(path, sizeof(path), "/proc/%s/stat", ent->d_name);
-            FILE *fp = fopen(path, "r");
-            if (!fp) continue;
-
-            char buf[1024];
-            if (!fgets(buf, sizeof(buf), fp)) {
-                fclose(fp);
-                continue;
-            }
-            fclose(fp);
-
-            char *open_paren = strchr(buf, '(');
-            char *close_paren = strrchr(buf, ')');
-            if (!open_paren || !close_paren || close_paren <= open_paren) {
-                continue;
-            }
-
-            *close_paren = '\0';
-            char *comm_short = open_paren + 1;
-            char *rest = close_paren + 1;
-
-            int ppid = 0;
-            char state_char = '?';
-            int pgid = 0, sid = 0;
-            long nice_value = 0;
-            /* The fields after the ")" are, in order: state, ppid, pgrp,
-             * session, tty_nr, tpgid, flags, then the fault and time counters,
-             * with priority at 16 and nice at 17 counting from state as 1. */
-            if (sscanf(rest, " %c %d %d %d", &state_char, &ppid, &pgid, &sid) != 4) {
-                ppid = 0;
-            }
-            {
-                const char *scan = rest;
-                int field = 0;
-                while (*scan && field < 17) {
-                    while (*scan == ' ') scan++;
-                    if (!*scan) break;
-                    field++;
-                    if (field == 17) {
-                        nice_value = strtol(scan, NULL, 10);
-                        break;
-                    }
-                    while (*scan && *scan != ' ') scan++;
-                }
-            }
-
-            struct stat st;
-            uid_t uid = 0;
-            snprintf(path, sizeof(path), "/proc/%s", ent->d_name);
-            if (stat(path, &st) == 0) {
-                uid = st.st_uid;
-            }
-            if (filterUidCount > 0 && filterPidCount == 0 &&
-                !smallcluePsUidMatches(filterUids, filterUidCount, uid)) {
-                continue;
-            }
-
-            char *command = NULL;
-            snprintf(path, sizeof(path), "/proc/%s/cmdline", ent->d_name);
-            fp = fopen(path, "r");
-            if (fp) {
-                char cmdline[1024];
-                size_t len = fread(cmdline, 1, sizeof(cmdline) - 1, fp);
-                fclose(fp);
-                if (len > 0) {
-                    cmdline[len] = '\0';
-                    for (size_t i = 0; i < len; ++i) {
-                        if (cmdline[i] == '\0') cmdline[i] = ' ';
-                    }
-                    if (len > 0 && cmdline[len - 1] == ' ') {
-                        cmdline[len - 1] = '\0';
-                    }
-                    if (cmdline[0] != '\0') {
-                        command = gnuStrdup(cmdline);
-                    }
-                }
-            }
-
-            if (!command) {
-                command = strdup(comm_short);
-            }
-
-            if (command) {
-                if (count == capacity) {
-                    size_t new_cap = capacity ? capacity * 2 : 16;
-                    SmallcluePsEntry *new_entries = (SmallcluePsEntry *)realloc(entries, new_cap * sizeof(SmallcluePsEntry));
-                    if (!new_entries) {
-                        free(command);
-                        break;
-                    }
-                    entries = new_entries;
-                    capacity = new_cap;
-                }
-                entries[count].pid = pid;
-                entries[count].ppid = ppid;
-                entries[count].pgid = pgid;
-                entries[count].sid = sid;
-                entries[count].nice = nice_value;
-                entries[count].uid = uid;
-                entries[count].state = state_char;
-                entries[count].comm = gnuStrdup(comm_short ? comm_short : "?");
-                entries[count].command = command;
-                count++;
-            }
-        }
-        closedir(dir);
-
-        if (entries && count > 1) {
-            qsort(entries, count, sizeof(SmallcluePsEntry), smallcluePsCompare);
-        }
-
-        if (columnCount > 0) {
-            /* Columns are sized to their contents, and the header line is
-             * skipped entirely when every header was blanked with a bare '=',
-             * which is what `ps -o 'pgid=' $$` asks for.
-             *
-             * Cells are formatted on demand rather than cached: buffering them
-             * would need a fixed row bound, and a bound here would silently
-             * drop processes off the end of the listing. */
-            int widths[16];
-            bool anyHeader = false;
-            for (size_t c = 0; c < columnCount; ++c) {
-                if (columns[c].header[0] != '\0') anyHeader = true;
-                widths[c] = (int) strlen(columns[c].header);
-                if (columns[c].minWidth > widths[c])
-                    widths[c] = columns[c].minWidth;
-            }
-            char cell[PATH_MAX];
-            for (size_t i = 0; i < count; ++i) {
-                for (size_t c = 0; c < columnCount; ++c) {
-                    smallcluePsFormatCell(&entries[i], columns[c].kind, cell, sizeof cell);
-                    int len = (int) strlen(cell);
-                    if (len > widths[c]) widths[c] = len;
-                }
-            }
-            if (anyHeader) {
-                for (size_t c = 0; c < columnCount; ++c) {
-                    bool last = (c + 1 == columnCount);
-                    bool textCol = (columns[c].kind == PS_COL_COMM ||
-                                    columns[c].kind == PS_COL_ARGS ||
-                                    columns[c].kind == PS_COL_USER);
-                    /* Not a ternary format string: "%s" takes ONE argument
-                     * and the width would be eaten as the pointer, printing
-                     * "(null)" for every text header. */
-                    if (textCol) {
-                        if (last) fputs(columns[c].header, stdout);
-                        else printf("%-*s ", widths[c], columns[c].header);
-                    } else {
-                        printf("%*s%s", widths[c], columns[c].header, last ? "" : " ");
-                    }
-                }
-                putchar('\n');
-            }
-            for (size_t i = 0; i < count; ++i) {
-                for (size_t c = 0; c < columnCount; ++c) {
-                    bool last = (c + 1 == columnCount);
-                    bool textCol = (columns[c].kind == PS_COL_COMM ||
-                                    columns[c].kind == PS_COL_ARGS ||
-                                    columns[c].kind == PS_COL_USER);
-                    smallcluePsFormatCell(&entries[i], columns[c].kind, cell, sizeof cell);
-                    if (textCol) {
-                        if (last) fputs(cell, stdout);
-                        else printf("%-*s ", widths[c], cell);
-                    } else {
-                        printf("%*s%s", widths[c], cell, last ? "" : " ");
-                    }
-                }
-                putchar('\n');
-            }
-            for (size_t i = 0; i < count; ++i) {
-                free(entries[i].command);
-                free(entries[i].comm);
-            }
-            free(entries);
-            free(filterPids);
-            free(filterUids);
-            return 0;
-        }
-        const char *header = fullFormat ? "  PID   PPID USER     S COMMAND" : "  PID   PPID USER     COMMAND";
-        if (smallclueColourWanted()) {
-            printf("\033[1m%s\033[0m\n", header);
-        } else {
-            printf("%s\n", header);
-        }
-        for (size_t i = 0; i < count; ++i) {
-            struct passwd *pw = getpwuid(entries[i].uid);
-            char user_buf[32];
-            if (pw) {
-                snprintf(user_buf, sizeof(user_buf), "%s", pw->pw_name);
-            } else {
-                snprintf(user_buf, sizeof(user_buf), "%d", (int)entries[i].uid);
-            }
-            if (fullFormat) {
-                printf("%5d %6d %-8s %c %s\n", entries[i].pid, entries[i].ppid, user_buf,
-                       entries[i].state, entries[i].command);
-            } else {
-                printf("%5d %6d %-8s %s\n", entries[i].pid, entries[i].ppid, user_buf, entries[i].command);
-            }
-            free(entries[i].command);
-            free(entries[i].comm);
-        }
-        free(entries);
-    } else {
-        pid_t pid = getpid();
-        pid_t ppid = getppid();
-        uid_t uid = getuid();
-        const char *cmd = argv && argv[0] ? argv[0] : "ps";
-        if (smallclueColourWanted()) {
-            printf("\033[1m  PID   PPID USER     COMMAND\033[0m\n");
-        } else {
-            printf("  PID   PPID USER     COMMAND\n");
-        }
-        struct passwd *pw = getpwuid(uid);
-        char user_buf[32];
-        if (pw) {
-            snprintf(user_buf, sizeof(user_buf), "%s", pw->pw_name);
-        } else {
-            snprintf(user_buf, sizeof(user_buf), "%d", (int)uid);
-        }
-        printf("%5d %6d %-8s %s\n", (int)pid, (int)ppid, user_buf, cmd);
-    }
-    free(filterPids);
-    free(filterUids);
-    return 0;
+    return status;
 #endif
 }
 
@@ -6495,7 +6015,7 @@ static int smallclueTopCommand(int argc, char **argv) {
 #else
 /* Real /proc-based top for the Linux/aarch64 guest target (and any other
  * non-iOS build with a /proc filesystem). Reuses the same /proc/[pid]/stat
- * parsing approach as smallcluePsCommand's non-iOS branch, extended to
+ * parsing approach as ps_app.c, extended to
  * also pull utime/stime/rss so per-process %CPU/%MEM can be computed. */
 typedef struct {
     int pid;
