@@ -938,6 +938,7 @@ echo "Compiling smallclue (iSH/32-bit static)..."
     src/touch_app.c \
     src/tr_app.c \
     src/uniq_app.c \
+    src/ps_app.c \
     src/who_app.c \
     src/login_apps.c \
     src/xargs_app.c \

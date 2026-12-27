@@ -511,6 +511,7 @@ set(SOURCES
     src/cmp_app.c
     src/init_app.c
     src/utmp_rec.c
+    src/ps_app.c
     src/who_app.c
     src/login_apps.c
     src/tput_app.c
