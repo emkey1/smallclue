@@ -122,8 +122,9 @@ static void netClearEmbeddedScope(unsigned char *addr16) {
 
 /* pscal-core renames lo0 to lo, because the PSCAL app has no Linux kernel to
  * name it. Every build of this copy has a kernel that names its own interfaces
- * -- Linux, macOS, or AOK-Workstation's, which keeps the host's lo0 -- and /proc/net
- * and the distribution's own ip and ifconfig use that name, so this does too. */
+ * -- Linux, macOS, or AOK-Workstation's, which has already made it "lo" -- and
+ * /proc/net and the distribution's own ip and ifconfig use that name, so this
+ * does too. */
 static void netLinuxName(const char *host, char *out, size_t len) {
     snprintf(out, len, "%s", host);
 }
