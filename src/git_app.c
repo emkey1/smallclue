@@ -118,10 +118,12 @@ static int smallclueGitCredentialsCallback(git_credential **out, const char *url
     return GIT_PASSTHROUGH;
 }
 
-/* Wire the shared callback into a git_remote_callbacks struct -- call this
- * on every clone/fetch/push options' .callbacks before use. */
-static void smallclueGitApplyCredentials(git_remote_callbacks *callbacks) {
+static int smallclueGitRemoteReady(git_remote *remote, int direction, void *payload);
+
+/* For the callbacks of everything that connects to a remote, before use. */
+static void smallclueGitRemoteCallbacks(git_remote_callbacks *callbacks) {
     callbacks->credentials = smallclueGitCredentialsCallback;
+    callbacks->remote_ready = smallclueGitRemoteReady;
 }
 #endif
 
@@ -1244,16 +1246,10 @@ static bool smallclueGitLooksLikeUrl(const char *value) {
     if (strstr(value, "://")) {
         return true;
     }
-    if (smallclueGitStartsWith(value, "git@")) {
-        return true;
-    }
-    if (smallclueGitStartsWith(value, "ssh://") ||
-        smallclueGitStartsWith(value, "http://") ||
-        smallclueGitStartsWith(value, "https://") ||
-        smallclueGitStartsWith(value, "file://")) {
-        return true;
-    }
-    return false;
+    /* [user@]host:path. A file with a colon in its name has a slash before it: ./a:b */
+    const char *colon = strchr(value, ':');
+    const char *slash = strchr(value, '/');
+    return colon && (!slash || colon < slash);
 }
 
 static bool smallclueGitLooksLikeFilesystemPath(const char *value) {
@@ -1295,6 +1291,19 @@ static int smallclueGitResolveMaybePathFromCwd(const char *value,
     return smallclueGitResolveMaybePathFromBase(cwd, value, out, out_sz);
 }
 
+static const char *smallclueGitKeptUrl(const char *url, char *buf, size_t buf_sz);
+
+/* Takes a remote's address out of the configuration. One that an earlier version kept has the host's name for a place in
+ * the app, and no relative one. */
+static int smallclueGitConfigDeleteUrl(git_config *cfg, const char *key, const char *url) {
+    char buf[PATH_MAX];
+    int rc = smallclueGitConfigDeleteMatchingValue(cfg, key, smallclueGitKeptUrl(url, buf, sizeof(buf)), true);
+    if (rc == 1 && smallclueGitResolveMaybePathFromCwd(url, buf, sizeof(buf)) == 0) {
+        rc = smallclueGitConfigDeleteMatchingValue(cfg, key, buf, true);
+    }
+    return rc;
+}
+
 static const char *smallclueGitDisplayMaybePath(const char *value,
                                                 char *buf,
                                                 size_t buf_sz) {
@@ -1307,6 +1316,34 @@ static const char *smallclueGitDisplayMaybePath(const char *value,
         }
     }
     return value;
+}
+
+/* What .git/config keeps for a remote is what was typed, as with git. A place in the app goes by the app's own name for
+ * it, though (/home/x.git): the host's has the folder that the app lies in, which is another after every update. */
+static const char *smallclueGitKeptUrl(const char *url, char *buf, size_t buf_sz) {
+    if (url[0] == '/' && smallclueGitDisplayPath(url, buf, buf_sz) == 0) {
+        return buf;
+    }
+    return url;
+}
+
+/* Called before a remote is connected to. libgit2 opens files itself, by the host's names, and a relative one from
+ * wherever the process is, where git goes to the top of the work tree first. */
+static int smallclueGitRemoteReady(git_remote *remote, int direction, void *payload) {
+    (void)payload;
+    const char *push_url = git_remote_pushurl(remote);
+    const bool to_push_url = direction == GIT_DIRECTION_PUSH && push_url;
+    const char *url = to_push_url ? push_url : git_remote_url(remote);
+    git_repository *repo = git_remote_owner(remote);
+    if (!repo || !url || !*url || smallclueGitLooksLikeUrl(url)) {
+        return 0;
+    }
+    const char *top = git_repository_workdir(repo);
+    char opened[PATH_MAX];
+    if (smallclueGitResolvePathFromBase(top ? top : git_repository_path(repo), url, opened, sizeof(opened)) != 0) {
+        return 0;
+    }
+    return to_push_url ? git_remote_set_instance_pushurl(remote, opened) : git_remote_set_instance_url(remote, opened);
 }
 
 static bool smallclueGitRefNameMatchesPattern(const char *name, const char *pattern) {
@@ -9172,6 +9209,7 @@ static int smallclueGitCloneUpdateOneSubmodule(git_submodule *submodule,
 
     git_submodule_update_options update_opts = GIT_SUBMODULE_UPDATE_OPTIONS_INIT;
     update_opts.checkout_opts.checkout_strategy = GIT_CHECKOUT_SAFE | GIT_CHECKOUT_RECREATE_MISSING;
+    smallclueGitRemoteCallbacks(&update_opts.fetch_opts.callbacks);
     if (git_submodule_update(submodule, 1, &update_opts) != 0) {
         char msg[256];
         if (name && *name &&
@@ -9440,7 +9478,8 @@ static int smallclueGitCommandClone(const char *start_path, int argc, char **arg
 
     char source_buf[PATH_MAX];
     const char *clone_source = source;
-    if (smallclueGitResolveMaybePathFromBase(start_path, source, source_buf, sizeof(source_buf)) == 0) {
+    if (!smallclueGitLooksLikeUrl(source) &&
+        smallclueGitResolvePathFromBase(start_path, source, source_buf, sizeof(source_buf)) == 0) {
         clone_source = source_buf;
     }
 
@@ -9475,7 +9514,7 @@ static int smallclueGitCommandClone(const char *start_path, int argc, char **arg
     }
 
     git_clone_options clone_opts = GIT_CLONE_OPTIONS_INIT;
-    smallclueGitApplyCredentials(&clone_opts.fetch_opts.callbacks);
+    smallclueGitRemoteCallbacks(&clone_opts.fetch_opts.callbacks);
     if (depth > 0) {
         clone_opts.fetch_opts.depth = depth;
     }
@@ -9489,6 +9528,11 @@ static int smallclueGitCommandClone(const char *start_path, int argc, char **arg
         smallclueGitPrintLibgitError("clone failed");
         rc = 1;
         goto clone_cleanup;
+    }
+    char kept_buf[PATH_MAX];
+    const char *kept = smallclueGitKeptUrl(clone_source, kept_buf, sizeof(kept_buf));
+    if (strcmp(kept, clone_source) != 0) {
+        (void)git_remote_set_url(cloned, "origin", kept);
     }
     if (submodule_spec.enabled &&
         smallclueGitCloneUpdateSubmodulesRecursive(cloned, quiet, &submodule_spec, NULL) != 0) {
@@ -9718,12 +9762,8 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
             return 128;
         }
         char url_buf[PATH_MAX];
-        const char *url = url_arg;
-        if (smallclueGitResolveMaybePathFromCwd(url_arg, url_buf, sizeof(url_buf)) == 0) {
-            url = url_buf;
-        }
         git_remote *remote = NULL;
-        if (git_remote_create(&remote, repo, name, url) != 0) {
+        if (git_remote_create(&remote, repo, name, smallclueGitKeptUrl(url_arg, url_buf, sizeof(url_buf))) != 0) {
             smallclueGitPrintLibgitError("remote add failed");
             return 1;
         }
@@ -9854,7 +9894,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
         }
         if (fetch) {
             git_fetch_options fetch_opts = GIT_FETCH_OPTIONS_INIT;
-            smallclueGitApplyCredentials(&fetch_opts.callbacks);
+            smallclueGitRemoteCallbacks(&fetch_opts.callbacks);
             if (git_remote_fetch(remote, NULL, &fetch_opts, NULL) != 0) {
                 git_remote_free(remote);
                 smallclueGitPrintLibgitError("remote add --fetch failed");
@@ -10048,9 +10088,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
         }
 
         char url_buf[PATH_MAX];
-        if (smallclueGitResolveMaybePathFromCwd(url, url_buf, sizeof(url_buf)) == 0) {
-            url = url_buf;
-        }
+        url = smallclueGitKeptUrl(url, url_buf, sizeof(url_buf));
 
         git_config *cfg = NULL;
         if (git_repository_config(&cfg, repo) != 0 || !cfg) {
@@ -10060,7 +10098,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
 
         int rc = 0;
         if (delete_mode) {
-            rc = smallclueGitConfigDeleteMatchingValue(cfg, key, url, true);
+            rc = smallclueGitConfigDeleteUrl(cfg, key, url);
             if (rc == 1) {
                 char display[PATH_MAX];
                 const char *shown = smallclueGitDisplayMaybePath(url, display, sizeof(display));
@@ -10089,11 +10127,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
         }
 
         if (old_url && *old_url) {
-            char old_url_buf[PATH_MAX];
-            if (smallclueGitResolveMaybePathFromCwd(old_url, old_url_buf, sizeof(old_url_buf)) == 0) {
-                old_url = old_url_buf;
-            }
-            rc = smallclueGitConfigDeleteMatchingValue(cfg, key, old_url, true);
+            rc = smallclueGitConfigDeleteUrl(cfg, key, old_url);
             if (rc == 1) {
                 char display[PATH_MAX];
                 const char *shown = smallclueGitDisplayMaybePath(old_url, display, sizeof(display));
@@ -10237,6 +10271,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
                 SC_GIT_REMOTE_PRUNE_MAX_NAME = 512
             };
             git_remote_connect_options connect_opts = GIT_REMOTE_CONNECT_OPTIONS_INIT;
+            smallclueGitRemoteCallbacks(&connect_opts.callbacks);
             int rc = git_remote_connect(remote, GIT_DIRECTION_FETCH, &connect_opts.callbacks, NULL, NULL);
             if (rc != 0) {
                 git_remote_free(remote);
@@ -10367,7 +10402,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
             return 0;
         }
         git_fetch_options fetch_opts = GIT_FETCH_OPTIONS_INIT;
-        smallclueGitApplyCredentials(&fetch_opts.callbacks);
+        smallclueGitRemoteCallbacks(&fetch_opts.callbacks);
         fetch_opts.prune = GIT_FETCH_PRUNE;
         int rc = git_remote_fetch(remote, NULL, &fetch_opts, NULL);
         git_remote_free(remote);
@@ -10407,7 +10442,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
         }
 
         git_fetch_options fetch_opts = GIT_FETCH_OPTIONS_INIT;
-        smallclueGitApplyCredentials(&fetch_opts.callbacks);
+        smallclueGitRemoteCallbacks(&fetch_opts.callbacks);
         fetch_opts.prune = prune ? GIT_FETCH_PRUNE : GIT_FETCH_NO_PRUNE;
 
         int rc = 0;
@@ -10517,6 +10552,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
         char auto_branch[512];
         if (auto_mode) {
             git_remote_connect_options connect_opts = GIT_REMOTE_CONNECT_OPTIONS_INIT;
+            smallclueGitRemoteCallbacks(&connect_opts.callbacks);
             int rc = git_remote_connect(remote, GIT_DIRECTION_FETCH, &connect_opts.callbacks, NULL, NULL);
             if (rc != 0) {
                 git_remote_free(remote);
@@ -10702,6 +10738,7 @@ static int smallclueGitCommandRemote(git_repository *repo, int argc, char **argv
                 }
             } else {
                 git_remote_connect_options connect_opts = GIT_REMOTE_CONNECT_OPTIONS_INIT;
+                smallclueGitRemoteCallbacks(&connect_opts.callbacks);
                 int rc = git_remote_connect(remote, GIT_DIRECTION_FETCH, &connect_opts.callbacks, NULL, NULL);
                 if (rc != 0) {
                     smallclueGitConfigValueListFree(&remote_branches);
@@ -10967,6 +11004,7 @@ static int smallclueGitCommandLsRemote(git_repository *repo, int argc, char **ar
     }
 
     git_remote_connect_options connect_opts = GIT_REMOTE_CONNECT_OPTIONS_INIT;
+    smallclueGitRemoteCallbacks(&connect_opts.callbacks);
     int rc = git_remote_connect(remote, GIT_DIRECTION_FETCH, &connect_opts.callbacks, NULL, NULL);
     if (rc != 0) {
         git_remote_free(remote);
@@ -11135,7 +11173,7 @@ static int smallclueGitCommandFetch(git_repository *repo, int argc, char **argv)
     }
 
     git_fetch_options opts = GIT_FETCH_OPTIONS_INIT;
-    smallclueGitApplyCredentials(&opts.callbacks);
+    smallclueGitRemoteCallbacks(&opts.callbacks);
     opts.prune = prune ? GIT_FETCH_PRUNE : GIT_FETCH_NO_PRUNE;
     opts.download_tags = download_tags;
 
@@ -11344,7 +11382,7 @@ static int smallclueGitCommandPull(git_repository *repo, int argc, char **argv) 
         return 1;
     }
     git_fetch_options fetch_opts = GIT_FETCH_OPTIONS_INIT;
-    smallclueGitApplyCredentials(&fetch_opts.callbacks);
+    smallclueGitRemoteCallbacks(&fetch_opts.callbacks);
     if (git_remote_fetch(remote, &arr, &fetch_opts, NULL) != 0) {
         git_remote_free(remote);
         smallclueGitPrintLibgitError("pull fetch failed");
@@ -13282,7 +13320,7 @@ static int smallclueGitCommandPush(git_repository *repo, int argc, char **argv) 
         return 1;
     }
     git_push_options push_opts = GIT_PUSH_OPTIONS_INIT;
-    smallclueGitApplyCredentials(&push_opts.callbacks);
+    smallclueGitRemoteCallbacks(&push_opts.callbacks);
     git_strarray arr = { pushed_refspecs, pushed_count };
     if (git_remote_push(remote, &arr, &push_opts) != 0) {
         git_remote_free(remote);
