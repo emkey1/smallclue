@@ -1526,16 +1526,12 @@ static bool smallclueOpensshInterruptRequested(VProc *vp) {
     if (smallclueOpensshInForeground(vp) && pscalRuntimeConsumeSigint()) {
         return true;
     }
-    int pid = vprocPid(vp);
-    sigset_t pending;
-    if (vprocSigpending(pid, &pending) != 0 || !sigismember(&pending, SIGINT)) {
-        return false;
-    }
     sigset_t interrupt;
     sigemptyset(&interrupt);
     sigaddset(&interrupt, SIGINT);
+    const struct timespec at_once = {0, 0};
     int signo = 0;
-    return vprocSigwait(pid, &interrupt, &signo) == 0;
+    return vprocSigtimedwait(vprocPid(vp), &interrupt, &at_once, &signo) > 0;
 }
 
 /* The other applets look for ^C as they work. The client sits in connect() and

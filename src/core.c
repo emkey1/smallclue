@@ -662,11 +662,33 @@ __attribute__((weak)) bool shellRuntimeConsumeExitRequested(void) {
     return false;
 }
 
+#if defined(PSCAL_TARGET_IOS)
+/* A Ctrl-C or Ctrl-Z that waits for the task PID, taken, or 0. In the app a task's signals are the app's own, and the
+ * host's sigwait would wait for one that never comes there. */
+static int smallclueTakeTaskSignal(int pid) {
+    sigset_t watchset;
+    sigemptyset(&watchset);
+    sigaddset(&watchset, SIGINT);
+    sigaddset(&watchset, SIGTSTP);
+    const struct timespec at_once = {0, 0};
+    int signo = 0;
+    return vprocSigtimedwait(pid, &watchset, &at_once, &signo) > 0 ? signo : 0;
+}
+#endif
+
 static void smallclueClearPendingSignals(void) {
     sigset_t watchset;
     sigemptyset(&watchset);
     sigaddset(&watchset, SIGINT);
     sigaddset(&watchset, SIGTSTP);
+#if defined(PSCAL_TARGET_IOS)
+    VProc *vp = vprocCurrent();
+    if (vp) {
+        while (smallclueTakeTaskSignal(vprocPid(vp)) != 0) {
+        }
+        return;
+    }
+#endif
     sigset_t oldset;
     if (sigprocmask(SIG_BLOCK, &watchset, &oldset) != 0) {
         return;
@@ -750,24 +772,15 @@ static bool smallclueShouldAbort(int *out_status) {
         cur_pid = vprocGetShellSelfPid();
     }
     if (cur_pid > 0) {
-        sigset_t pending;
-        sigemptyset(&pending);
-        if (vprocSigpending(cur_pid, &pending) == 0 &&
-            (sigismember(&pending, SIGINT) || sigismember(&pending, SIGTSTP))) {
-            sigset_t watchset;
-            sigemptyset(&watchset);
-            sigaddset(&watchset, SIGINT);
-            sigaddset(&watchset, SIGTSTP);
-            int signo = 0;
-            if (vprocSigwait(cur_pid, &watchset, &signo) == 0) {
-                if (out_status) {
-                    *out_status = 128 + signo;
-                }
-                if (dbg && *dbg) {
-                    fprintf(stderr, "[smallclue] abort via vproc signal %d\n", signo);
-                }
-                return true;
+        int signo = smallclueTakeTaskSignal(cur_pid);
+        if (signo != 0) {
+            if (out_status) {
+                *out_status = 128 + signo;
             }
+            if (dbg && *dbg) {
+                fprintf(stderr, "[smallclue] abort via vproc signal %d\n", signo);
+            }
+            return true;
         }
     }
 #endif
@@ -783,6 +796,11 @@ static bool smallclueShouldAbort(int *out_status) {
             return true;
         }
     }
+#if defined(PSCAL_TARGET_IOS)
+    if (vp) {
+        return false; /* What follows asks the host. */
+    }
+#endif
 
     sigset_t watchset;
     sigemptyset(&watchset);
