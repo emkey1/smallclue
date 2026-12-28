@@ -62,3 +62,6 @@ jobs:
 
       - name: Test timeout
         run: ./test_timeout.sh ./build/smallclue
+
+      - name: Test waits
+        run: ./test_waits.sh ./build/smallclue

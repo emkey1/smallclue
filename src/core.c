@@ -5056,7 +5056,7 @@ static int smallclueTopWaitKey(SmallclueTopKeys *keys, int timeout_ms) {
         return 0;
     }
 
-    double left = (double)timeout_ms / 1000.0;
+    const uint64_t until = smallclueNowMonoNs() + (timeout_ms > 0 ? (uint64_t)timeout_ms * 1000000u : 0);
     while (true) {
         if (keys->fd >= 0) {
             /* A zero timeout asks only "is a key waiting?", which is the one
@@ -5083,18 +5083,17 @@ static int smallclueTopWaitKey(SmallclueTopKeys *keys, int timeout_ms) {
                 }
             }
         }
-        if (left <= 0.0) {
+        /* By the clock: a nap can last much longer than it should. */
+        const uint64_t now_ns = smallclueNowMonoNs();
+        if (now_ns >= until) {
             return 0;
         }
-        double slice = left > 0.02 ? 0.02 : left;   /* 20ms: keys still feel instant */
-        struct timespec nap;
-        nap.tv_sec = (time_t)slice;
-        nap.tv_nsec = (long)((slice - (double)nap.tv_sec) * 1e9);
-        if (nap.tv_nsec < 1000000L && nap.tv_sec == 0) {
-            nap.tv_nsec = 1000000L;
+        const uint64_t left = until - now_ns;
+        struct timespec nap = {0, 20 * 1000 * 1000};   /* 20ms: keys still feel instant */
+        if (left < (uint64_t)nap.tv_nsec) {
+            nap.tv_nsec = left > 1000000u ? (long)left : 1000000L;
         }
         (void)nanosleep(&nap, NULL);
-        left -= slice;
     }
 }
 
@@ -5495,6 +5494,7 @@ static int smallclueTopCommand(int argc, char **argv) {
         bool quit = false;
         bool redraw = false;
         double elapsed = 0.0;
+        const uint64_t drawn = smallclueNowMonoNs();
         while (elapsed < delay && !redraw && !quit) {
             double remaining = delay - elapsed;
             double slice = remaining > SMALLCLUE_TOP_POLL_SECONDS
@@ -5531,7 +5531,7 @@ static int smallclueTopCommand(int argc, char **argv) {
                 status = abort_status;
                 quit = true;
             }
-            elapsed += slice;
+            elapsed = (double)(smallclueNowMonoNs() - drawn) / 1e9;
         }
         if (quit) {
             break;
@@ -5934,6 +5934,7 @@ static int smallclueTopCommand(int argc, char **argv) {
         /* Sleep in slices so a keypress is noticed promptly, instead of one
          * long nanosleep that only ends on a signal. This is what makes 'q'
          * work: the interval is still `delay`, just checked in pieces. */
+        const uint64_t drawn = smallclueNowMonoNs();
         double remaining = delay;
         bool quit = false;
         while (remaining > 0.0) {
@@ -5955,7 +5956,7 @@ static int smallclueTopCommand(int argc, char **argv) {
                 quit = true;
                 break;
             }
-            remaining -= slice;
+            remaining = delay - (double)(smallclueNowMonoNs() - drawn) / 1e9;
         }
         if (quit) break;
     }
@@ -7687,7 +7688,7 @@ static ssize_t pagerReadByteWithTimeout(int fd,
                 return n;
             }
         }
-        int waited_ms = 0;
+        const uint64_t until = smallclueNowMonoNs() + (timeout_ms > 0 ? (uint64_t)timeout_ms * 1000000u : 0);
         while (true) {
             if (g_pager_sigwinch_received) {
                 return -2;
@@ -7705,13 +7706,11 @@ static ssize_t pagerReadByteWithTimeout(int fd,
             if (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK) {
                 return n;
             }
-            if (timeout_ms <= 0 || waited_ms >= timeout_ms) {
+            if (smallclueNowMonoNs() >= until) {
                 return 0;
             }
-            struct timespec nap = {0};
-            nap.tv_nsec = 1000000L; /* 1ms */
+            struct timespec nap = {0, 1000000L}; /* 1ms, or more: so the time is not counted in naps */
             (void)nanosleep(&nap, NULL);
-            waited_ms++;
         }
     }
 #else
