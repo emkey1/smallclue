@@ -5,6 +5,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stddef.h>
+#include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #if defined(PSCAL_TARGET_IOS)
@@ -31,13 +32,14 @@ pid_t smallclueSpawn(const SmallclueSpawnRequest *request) {
      * child it knows. A child is a thread with a vproc of its own instead, which the
      * shim's waitpid and kill treat as any other. There is no exec to fail in the child,
      * so a name that cannot run is reported here. */
-    errno = ENOENT;
     for (size_t i = 0; i < request->attempt_count; i++) {
         const SmallclueSpawnAttempt *a = &request->attempts[i];
         if (a->file == NULL || a->argv == NULL || !smallclueAppCanRun(a->file))
             continue;
         return vprocSpawnEntry(a->file, !request->setpgid_self, smallclueAppChildMain, a->argv);
     }
+    const char *file = request->attempts[0].file;
+    errno = file != NULL && strchr(file, '/') != NULL && access(file, F_OK) == 0 ? EACCES : ENOENT;
     return -1;
 #else
     /* Close-on-exec pipe: the child writes its errno into it only if every

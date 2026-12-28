@@ -506,469 +506,6 @@ static bool smallcluePathHasShebang(const char *path) {
 
 static bool smallclueResolveCommandPathForExec(const char *name, char *resolved, size_t resolved_size);
 
-#if defined(PSCAL_TARGET_IOS)
-static bool smallclueReadShebangInterpreter(const char *path,
-                                            char *interpreter,
-                                            size_t interpreter_size,
-                                            char *interpreter_arg,
-                                            size_t interpreter_arg_size) {
-    if (!path || !*path || !interpreter || interpreter_size == 0 ||
-        !interpreter_arg || interpreter_arg_size == 0) {
-        return false;
-    }
-    interpreter[0] = '\0';
-    interpreter_arg[0] = '\0';
-    FILE *fp = fopen(path, "r");
-    if (!fp) {
-        return false;
-    }
-    char line[PATH_MAX + 64];
-    if (!fgets(line, sizeof(line), fp)) {
-        fclose(fp);
-        return false;
-    }
-    fclose(fp);
-    if (line[0] != '#' || line[1] != '!') {
-        return false;
-    }
-    char *cursor = line + 2;
-    while (*cursor && isspace((unsigned char)*cursor)) {
-        cursor++;
-    }
-    if (!*cursor) {
-        return false;
-    }
-    char *interp_start = cursor;
-    while (*cursor && !isspace((unsigned char)*cursor)) {
-        cursor++;
-    }
-    char *interp_end = cursor;
-    while (*cursor && isspace((unsigned char)*cursor)) {
-        cursor++;
-    }
-    char *arg_start = cursor;
-    while (*cursor && *cursor != '\n' && *cursor != '\r') {
-        cursor++;
-    }
-    *interp_end = '\0';
-    *cursor = '\0';
-    if (snprintf(interpreter, interpreter_size, "%s", interp_start) <= 0 ||
-        interpreter[0] == '\0') {
-        return false;
-    }
-    if (*arg_start) {
-        if (snprintf(interpreter_arg, interpreter_arg_size, "%s", arg_start) <= 0) {
-            interpreter_arg[0] = '\0';
-        }
-    }
-    return true;
-}
-
-typedef int (*SmallclueToolEntryFn)(int argc, char **argv);
-
-static SmallclueToolEntryFn smallclueLookupToolEntrySymbol(const char *symbol_name) {
-    if (!symbol_name || !*symbol_name) {
-        return NULL;
-    }
-    return (SmallclueToolEntryFn)dlsym(RTLD_DEFAULT, symbol_name);
-}
-
-static const char *smallclueResolveShebangToolName(const char *interpreter) {
-    if (!interpreter || !*interpreter) {
-        return NULL;
-    }
-    const char *base = strrchr(interpreter, '/');
-    base = base ? (base + 1) : interpreter;
-    if (strcasecmp(base, "pascal") == 0) return "pascal";
-    if (strcasecmp(base, "clike") == 0) return "clike";
-    if (strcasecmp(base, "rea") == 0) return "rea";
-    if (strcasecmp(base, "pscalvm") == 0) return "pscalvm";
-    if (strcasecmp(base, "pscaljson2bc") == 0) return "pscaljson2bc";
-#ifdef BUILD_DASCAL
-    if (strcasecmp(base, "dascal") == 0) return "dascal";
-#endif
-#ifdef BUILD_PSCALD
-    if (strcasecmp(base, "pscald") == 0) return "pscald";
-    if (strcasecmp(base, "pscalasm") == 0) return "pscalasm";
-#endif
-#if defined(SMALLCLUE_WITH_EXSH)
-    if (strcasecmp(base, "sh") == 0) return "exsh";
-    if (strcasecmp(base, "exsh") == 0) return "exsh";
-#elif defined(SMALLCLUE_WITH_SH)
-    if (strcasecmp(base, "sh") == 0) return "sh";
-    if (strcasecmp(base, "ash") == 0) return "sh";
-#endif
-    return NULL;
-}
-
-static SmallclueToolEntryFn smallclueResolveShebangToolEntry(const char *tool_name) {
-    if (!tool_name || !*tool_name) {
-        return NULL;
-    }
-    if (strcmp(tool_name, "pascal") == 0) return smallclueLookupToolEntrySymbol("pascal_main");
-    if (strcmp(tool_name, "clike") == 0) return smallclueLookupToolEntrySymbol("clike_main");
-    if (strcmp(tool_name, "rea") == 0) return smallclueLookupToolEntrySymbol("rea_main");
-    if (strcmp(tool_name, "pscalvm") == 0) return smallclueLookupToolEntrySymbol("pscalvm_main");
-    if (strcmp(tool_name, "pscaljson2bc") == 0) return smallclueLookupToolEntrySymbol("pscaljson2bc_main");
-#ifdef BUILD_DASCAL
-    if (strcmp(tool_name, "dascal") == 0) return smallclueLookupToolEntrySymbol("dascal_main");
-#endif
-#ifdef BUILD_PSCALD
-    if (strcmp(tool_name, "pscald") == 0) return smallclueLookupToolEntrySymbol("pscald_main");
-    if (strcmp(tool_name, "pscalasm") == 0) return smallclueLookupToolEntrySymbol("pscalasm_main");
-#endif
-#if defined(SMALLCLUE_WITH_EXSH)
-    if (strcmp(tool_name, "exsh") == 0) return smallclueLookupToolEntrySymbol("exsh_main");
-#endif
-    return NULL;
-}
-
-#if defined(PSCAL_TARGET_IOS)
-#ifndef SMALLCLUE_TOOL_THREAD_STACK_SZ
-#define SMALLCLUE_TOOL_THREAD_STACK_SZ (8 * 1024 * 1024)
-#endif
-
-typedef struct SmallclueToolThreadContext {
-    SmallclueToolEntryFn entry;
-    int argc;
-    char **argv;
-    VProcSessionStdio *session_stdio;
-    VProc *session_vproc;
-    void *runtime_ctx;
-    int status;
-} SmallclueToolThreadContext;
-
-static bool smallclueShebangToolNeedsWorkerThread(const char *tool_name) {
-    if (!tool_name || !*tool_name) {
-        return false;
-    }
-    if (strcmp(tool_name, "exsh") == 0) {
-        return false;
-    }
-    return true;
-}
-
-static void *smallclueToolThreadMain(void *opaque) {
-    SmallclueToolThreadContext *ctx = (SmallclueToolThreadContext *)opaque;
-    if (!ctx || !ctx->entry) {
-        if (ctx) {
-            ctx->status = 127;
-        }
-        return NULL;
-    }
-
-    void *prev_runtime_ctx = NULL;
-    VProcSessionStdio *prev_stdio = vprocSessionStdioCurrent();
-    bool runtime_ctx_swapped = false;
-    bool vproc_active = false;
-    if (PSCALRuntimeGetCurrentRuntimeContext) {
-        prev_runtime_ctx = PSCALRuntimeGetCurrentRuntimeContext();
-    }
-    if (PSCALRuntimeSetCurrentRuntimeContext && ctx->runtime_ctx) {
-        PSCALRuntimeSetCurrentRuntimeContext(ctx->runtime_ctx);
-        runtime_ctx_swapped = true;
-    }
-    if (ctx->session_stdio) {
-        vprocSessionStdioActivate(ctx->session_stdio);
-    }
-    if (ctx->session_vproc) {
-        vprocRegisterThread(ctx->session_vproc, pthread_self());
-        vprocActivate(ctx->session_vproc);
-        vproc_active = true;
-        int worker_pid = vprocPid(ctx->session_vproc);
-        if (worker_pid > 0) {
-            vprocSetStopUnsupported(worker_pid, false);
-            vprocSetCooperativeStopWait(worker_pid, false);
-        }
-    }
-
-    sigset_t unblock_mask;
-    sigemptyset(&unblock_mask);
-    sigaddset(&unblock_mask, SIGINT);
-    sigaddset(&unblock_mask, SIGTSTP);
-    (void)pthread_sigmask(SIG_UNBLOCK, &unblock_mask, NULL);
-
-    ctx->status = ctx->entry(ctx->argc, ctx->argv);
-
-    if (ctx->session_stdio) {
-        vprocSessionStdioActivate(prev_stdio);
-    }
-    if (vproc_active) {
-        vprocDeactivate();
-    }
-    if (runtime_ctx_swapped && PSCALRuntimeSetCurrentRuntimeContext) {
-        PSCALRuntimeSetCurrentRuntimeContext(prev_runtime_ctx);
-    }
-    return NULL;
-}
-
-static int smallclueRunToolEntryInWorkerThread(SmallclueToolEntryFn entry, int argc, char **argv) {
-    if (!entry) {
-        return 127;
-    }
-
-    SmallclueToolThreadContext ctx;
-    memset(&ctx, 0, sizeof(ctx));
-    ctx.entry = entry;
-    ctx.argc = argc;
-    ctx.argv = argv;
-    ctx.status = 127;
-    ctx.session_stdio = vprocSessionStdioCurrent();
-    ctx.session_vproc = vprocCurrent();
-    ctx.runtime_ctx = PSCALRuntimeGetCurrentRuntimeContext
-        ? PSCALRuntimeGetCurrentRuntimeContext()
-        : NULL;
-
-    struct termios stdin_termios;
-    bool stdin_termios_valid = (tcgetattr(STDIN_FILENO, &stdin_termios) == 0);
-
-    pthread_attr_t attr;
-    pthread_attr_init(&attr);
-    (void)pthread_attr_setstacksize(&attr, SMALLCLUE_TOOL_THREAD_STACK_SZ);
-    pthread_t worker_thread;
-    int create_rc = pthread_create(&worker_thread, &attr, smallclueToolThreadMain, &ctx);
-    pthread_attr_destroy(&attr);
-    if (create_rc != 0) {
-        return entry(argc, argv);
-    }
-
-    pthread_join(worker_thread, NULL);
-    if (stdin_termios_valid) {
-        (void)tcsetattr(STDIN_FILENO, TCSAFLUSH, &stdin_termios);
-    }
-    return ctx.status;
-}
-#endif
-
-static int smallclueRunShebangTool(const char *path, char *const *argv) {
-    if (!path || !*path) {
-        return -1;
-    }
-
-    char interpreter[PATH_MAX];
-    char interpreter_arg[PATH_MAX];
-    if (!smallclueReadShebangInterpreter(path,
-                                         interpreter,
-                                         sizeof(interpreter),
-                                         interpreter_arg,
-                                         sizeof(interpreter_arg))) {
-        return -1;
-    }
-
-    char arg_words[PATH_MAX];
-    arg_words[0] = '\0';
-    if (interpreter_arg[0]) {
-        snprintf(arg_words, sizeof(arg_words), "%s", interpreter_arg);
-    }
-    char *words[16];
-    size_t word_count = 0;
-    char *cursor = arg_words;
-    while (*cursor && word_count < (sizeof(words) / sizeof(words[0]))) {
-        while (*cursor && isspace((unsigned char)*cursor)) {
-            cursor++;
-        }
-        if (!*cursor) {
-            break;
-        }
-        words[word_count++] = cursor;
-        while (*cursor && !isspace((unsigned char)*cursor)) {
-            cursor++;
-        }
-        if (*cursor) {
-            *cursor++ = '\0';
-        }
-    }
-    const char *tool_name = NULL;
-    size_t shebang_arg_start = 0;
-    const char *base = strrchr(interpreter, '/');
-    base = base ? (base + 1) : interpreter;
-    if (strcmp(base, "env") == 0) {
-        if (word_count == 0) {
-            return -1;
-        }
-        tool_name = smallclueResolveShebangToolName(words[0]);
-        shebang_arg_start = 1;
-    } else {
-        tool_name = smallclueResolveShebangToolName(interpreter);
-        shebang_arg_start = 0;
-    }
-    SmallclueToolEntryFn entry = smallclueResolveShebangToolEntry(tool_name);
-    if (!tool_name || !entry) {
-        return -1;
-    }
-
-    size_t shebang_argc = (word_count > shebang_arg_start)
-                              ? (word_count - shebang_arg_start)
-                              : 0;
-    size_t script_argc = 0;
-    if (argv) {
-        while (argv[1 + script_argc]) {
-            script_argc++;
-        }
-    }
-
-    size_t total_args = 1 + shebang_argc + 1 + script_argc;
-    char **tool_argv = (char **)calloc(total_args + 1, sizeof(char *));
-    if (!tool_argv) {
-        return EXIT_FAILURE;
-    }
-
-    bool ok = true;
-    size_t idx = 0;
-    tool_argv[idx++] = strdup(tool_name);
-    if (!tool_argv[idx - 1]) {
-        ok = false;
-    }
-    for (size_t i = 0; ok && i < shebang_argc; ++i) {
-        tool_argv[idx++] = strdup(words[shebang_arg_start + i]);
-        if (!tool_argv[idx - 1]) {
-            ok = false;
-        }
-    }
-    if (ok) {
-        tool_argv[idx++] = strdup(path);
-        if (!tool_argv[idx - 1]) {
-            ok = false;
-        }
-    }
-    for (size_t i = 0; ok && i < script_argc; ++i) {
-        const char *arg = argv[1 + i];
-        tool_argv[idx++] = strdup(arg ? arg : "");
-        if (!tool_argv[idx - 1]) {
-            ok = false;
-        }
-    }
-    tool_argv[idx] = NULL;
-
-    int status = EXIT_FAILURE;
-    if (ok) {
- #if defined(PSCAL_TARGET_IOS)
-        if (smallclueShebangToolNeedsWorkerThread(tool_name)) {
-            status = smallclueRunToolEntryInWorkerThread(entry, (int)total_args, tool_argv);
-        } else {
-            status = entry((int)total_args, tool_argv);
-        }
- #else
-        status = entry((int)total_args, tool_argv);
- #endif
-        /* No process exit follows to flush the frontend's buffered output. */
-        fflush(NULL);
-    } else {
-        fprintf(stderr, "%s: out of memory launching tool runner\n", tool_name);
-    }
-
-    for (size_t i = 0; i < idx; ++i) {
-        free(tool_argv[i]);
-    }
-    free(tool_argv);
-    return status;
-}
-
-static bool smallclueWatchExecViaShebang(const char *script_path, int argc, char **argv) {
-    if (!script_path || !*script_path || argc <= 0 || !argv || !argv[0]) {
-        return false;
-    }
-    char interpreter[PATH_MAX];
-    char interpreter_arg[PATH_MAX];
-    if (!smallclueReadShebangInterpreter(script_path,
-                                         interpreter,
-                                         sizeof(interpreter),
-                                         interpreter_arg,
-                                         sizeof(interpreter_arg))) {
-        return false;
-    }
-    char arg_words[PATH_MAX];
-    arg_words[0] = '\0';
-    if (interpreter_arg[0]) {
-        snprintf(arg_words, sizeof(arg_words), "%s", interpreter_arg);
-    }
-    char *words[16];
-    size_t word_count = 0;
-    char *cursor = arg_words;
-    while (*cursor && word_count < (sizeof(words) / sizeof(words[0]))) {
-        while (*cursor && isspace((unsigned char)*cursor)) {
-            cursor++;
-        }
-        if (!*cursor) {
-            break;
-        }
-        words[word_count++] = cursor;
-        while (*cursor && !isspace((unsigned char)*cursor)) {
-            cursor++;
-        }
-        if (*cursor) {
-            *cursor++ = '\0';
-        }
-    }
-    const char *interp_leaf = strrchr(interpreter, '/');
-    interp_leaf = interp_leaf ? (interp_leaf + 1) : interpreter;
-
-    char resolved_interpreter[PATH_MAX];
-    const char *interp_cmd = interpreter;
-    const char *interp_exec = interpreter;
-    bool using_env_style = (interp_leaf && strcmp(interp_leaf, "env") == 0);
-    if (using_env_style && word_count > 0) {
-        interp_cmd = words[0];
-        if (smallclueResolveCommandPathForExec(words[0],
-                                               resolved_interpreter,
-                                               sizeof(resolved_interpreter))) {
-            interp_exec = resolved_interpreter;
-        } else {
-            interp_exec = words[0];
-        }
-    } else if (smallclueResolveCommandPathForExec(interpreter,
-                                                  resolved_interpreter,
-                                                  sizeof(resolved_interpreter))) {
-        interp_exec = resolved_interpreter;
-    } else if (strchr(interpreter, '/')) {
-        const char *base = strrchr(interpreter, '/');
-        base = base ? (base + 1) : interpreter;
-        if (base && *base) {
-            interp_cmd = base;
-            if (smallclueResolveCommandPathForExec(base,
-                                                   resolved_interpreter,
-                                                   sizeof(resolved_interpreter))) {
-                interp_exec = resolved_interpreter;
-            } else {
-                interp_exec = base;
-            }
-        }
-    }
-
-    size_t interpreter_word_start = (using_env_style && word_count > 0) ? 1u : 0u;
-    size_t interpreter_word_count = (word_count > interpreter_word_start)
-                                        ? (word_count - interpreter_word_start)
-                                        : 0u;
-    size_t child_argc = (size_t)argc + interpreter_word_count + 1u;
-    char **child_argv = (char **)calloc(child_argc + 1u, sizeof(char *));
-    if (!child_argv) {
-        errno = ENOMEM;
-        return false;
-    }
-    size_t out = 0;
-    child_argv[out++] = (char *)interp_exec;
-    for (size_t i = 0; i < interpreter_word_count; ++i) {
-        child_argv[out++] = words[interpreter_word_start + i];
-    }
-    child_argv[out++] = (char *)script_path;
-    for (int i = 1; i < argc; ++i) {
-        child_argv[out++] = argv[i];
-    }
-    child_argv[out] = NULL;
-    execv(interp_exec, child_argv);
-    int saved = errno;
-    if ((saved == ENOENT || saved == EACCES) &&
-        strcmp(interp_exec, interp_cmd) != 0) {
-        child_argv[0] = (char *)interp_cmd;
-        execvp(interp_cmd, child_argv);
-        saved = errno;
-    }
-    free(child_argv);
-    errno = saved;
-    return false;
-}
-#endif
-
 static bool smallclueCommandPathRunnable(const char *path) {
     if (!path || !*path) {
         return false;
@@ -1077,30 +614,6 @@ static bool smallclueResolveCommandPathForExec(const char *name, char *resolved,
 #endif
     return false;
 }
-
-#if defined(PSCAL_TARGET_IOS)
-static bool smallclueResolveExecutableFromBaseCwd(const char *base_cwd,
-                                                  const char *name,
-                                                  char *resolved,
-                                                  size_t resolved_size) {
-    if (!name || !*name || !resolved || resolved_size == 0) {
-        return false;
-    }
-    if (name[0] == '/') {
-        return smallclueResolveExecutableCandidate(name, resolved, resolved_size);
-    }
-    if (base_cwd && base_cwd[0] == '/' && strchr(name, '/')) {
-        char candidate[PATH_MAX];
-        int written = snprintf(candidate, sizeof(candidate), "%s/%s", base_cwd, name);
-        if (written > 0 &&
-            (size_t)written < sizeof(candidate) &&
-            smallclueResolveExecutableCandidate(candidate, resolved, resolved_size)) {
-            return true;
-        }
-    }
-    return smallclueResolveCommandPathForExec(name, resolved, resolved_size);
-}
-#endif
 
 #ifndef O_CLOEXEC
 #define O_CLOEXEC 0
@@ -14893,6 +14406,27 @@ static void smallclueTimePrintMetric(const char *label, double seconds) {
     printf("%s\t%ldm%.3fs\n", label, minutes, remainder);
 }
 
+/* Starts a program and waits for it. Returns its status, or says in `who`'s name why `name` didn't start.
+ *
+ * smallclueSpawnSimple rather than a fork: where all of this is one process, the app and AOK-Workstation, a program is a
+ * task of its own. */
+static int smallclueRunProgram(const char *who, const char *name, char **argv) {
+    pid_t pid = smallclueSpawnSimple(argv[0], argv, 1);
+    if (pid < 0) {
+        int err = errno;
+        fprintf(stderr, "%s: %s: %s\n", who, name, err == ENOENT ? "command not found" : strerror(err));
+        return err == ENOENT ? 127 : 126;
+    }
+    int wait_status = 0;
+    while (waitpid(pid, &wait_status, 0) < 0) {
+        if (errno != EINTR) {
+            fprintf(stderr, "%s: %s: %s\n", who, name, strerror(errno));
+            return 126;
+        }
+    }
+    return WIFSIGNALED(wait_status) ? 128 + WTERMSIG(wait_status) : WEXITSTATUS(wait_status);
+}
+
 static int smallclueTimeRunCommand(int argc, char **argv) {
     if (argc <= 0 || !argv || !argv[0] || argv[0][0] == '\0') {
         return 127;
@@ -14903,60 +14437,7 @@ static int smallclueTimeRunCommand(int argc, char **argv) {
         return smallclueDispatchApplet(applet, argc, argv);
     }
 
-#if defined(PSCAL_TARGET_IOS)
-    char exec_path[PATH_MAX];
-    char shell_cwd[PATH_MAX];
-    const char *resolve_cwd = NULL;
-    if (vprocShellGetcwdShim(shell_cwd, sizeof(shell_cwd)) != NULL && shell_cwd[0] == '/') {
-        resolve_cwd = shell_cwd;
-    }
-    if (smallclueResolveExecutableFromBaseCwd(resolve_cwd,
-                                              argv[0],
-                                              exec_path,
-                                              sizeof(exec_path)) &&
-        smallcluePathHasShebang(exec_path)) {
-        int status = smallclueRunShebangTool(exec_path, argv);
-        if (status >= 0) {
-            return status;
-        }
-    }
-
-    fprintf(stderr, "time: %s: command not found\n", argv[0]);
-    return 127;
-#else
-    /* Not a built-in applet -- spawn+execvp it like a real shell would,
-     * instead of just reporting "command not found". The iOS build has
-     * its own shebang-aware resolver above; on Linux/generic Unix,
-     * execvp already handles PATH search and the kernel handles
-     * shebangs directly, so a plain spawn is sufficient.
-     *
-     * smallclueSpawnSimple rather than a bare fork(): this is the same
-     * fork-and-exec idiom xargs and timeout use, and they were converted
-     * for the reason spawn.h gives -- a platform that runs smallclue as
-     * host code inside one process has no fork() to return twice. On
-     * AOK-Workstation this path used to die with "time: fork: Function not
-     * implemented", so `time echo hi` (an applet) worked and
-     * `time /bin/true` (a real program) did not. */
-    pid_t pid = smallclueSpawnSimple(argv[0], argv, 1);
-    if (pid < 0) {
-        int err = errno;
-        fprintf(stderr, "time: %s: %s\n", argv[0], strerror(err));
-        return (err == ENOENT) ? 127 : 126;
-    }
-    int wait_status = 0;
-    while (waitpid(pid, &wait_status, 0) < 0) {
-        if (errno == EINTR) continue;
-        fprintf(stderr, "time: waitpid: %s\n", strerror(errno));
-        return 126;
-    }
-    if (WIFEXITED(wait_status)) {
-        return WEXITSTATUS(wait_status);
-    }
-    if (WIFSIGNALED(wait_status)) {
-        return 128 + WTERMSIG(wait_status);
-    }
-    return 1;
-#endif
+    return smallclueRunProgram("time", argv[0], argv);
 }
 
 static int smallclueTimeCommand(int argc, char **argv) {
@@ -14999,70 +14480,34 @@ static int smallclueTimeCommand(int argc, char **argv) {
 }
 
 #if defined(PSCAL_TARGET_IOS)
-static int smallclueWatchRunExternalCommand(int argc, char **argv, const char *base_cwd) {
-    if (argc <= 0 || !argv || !argv[0] || argv[0][0] == '\0') {
-        return 127;
-    }
-    pid_t pid = -1;
-    char exec_path[PATH_MAX];
-    if (!smallclueResolveExecutableFromBaseCwd(base_cwd, argv[0], exec_path, sizeof(exec_path))) {
-        if (!strchr(argv[0], '/')) {
-            char local_candidate[PATH_MAX];
-            int written = 0;
-            if (base_cwd && base_cwd[0] == '/') {
-                written = snprintf(local_candidate, sizeof(local_candidate), "%s/%s", base_cwd, argv[0]);
-            } else {
-                written = snprintf(local_candidate, sizeof(local_candidate), "./%s", argv[0]);
-            }
-            if (written > 0 && (size_t)written < sizeof(local_candidate) &&
-                smallclueResolveExecutableCandidate(local_candidate, exec_path, sizeof(exec_path))) {
-                goto watch_exec_ready;
-            }
+/* A script, a front end or a line for the shell. */
+static int smallclueWatchRunExternalCommand(char **argv, char *line) {
+    char *const name = argv[0];
+    char beside[PATH_MAX];
+    char *for_shell[] = { "sh", "-c", line, NULL };
+    char **run = argv;
+    if (!smallclueAppCanRun(name)) {
+        /* `watch build.sh` finds the script in the current folder too. */
+        if (!strchr(name, '/') && (size_t)snprintf(beside, sizeof(beside), "./%s", name) < sizeof(beside) &&
+            smallclueAppCanRun(beside)) {
+            argv[0] = beside;
+        } else {
+            run = for_shell;
         }
-        fprintf(stderr, "watch: %s: command not found\n", argv[0]);
-        return 127;
     }
-watch_exec_ready:
-    pid = fork();
-    if (pid < 0) {
-        fprintf(stderr, "watch: %s: %s\n", argv[0], strerror(errno));
-        return 126;
-    }
-    if (pid == 0) {
-        execv(exec_path, argv);
-        int err = errno;
-        if ((err == EPERM || err == ENOEXEC || err == EACCES) &&
-            smallcluePathHasShebang(exec_path)) {
-            (void)smallclueWatchExecViaShebang(exec_path, argc, argv);
-            err = errno;
-        }
-        execvp(argv[0], argv);
-        err = errno;
-        fprintf(stderr, "watch: %s: %s\n", argv[0], strerror(err));
-        _exit((err == ENOENT) ? 127 : 126);
-    }
-    int wait_status = 0;
-    while (waitpid(pid, &wait_status, 0) < 0) {
-        if (errno == EINTR) {
-            continue;
-        }
-        fprintf(stderr, "watch: %s: %s\n", argv[0], strerror(errno));
-        return 126;
-    }
-    if (WIFEXITED(wait_status)) {
-        return WEXITSTATUS(wait_status);
-    }
-    if (WIFSIGNALED(wait_status)) {
-        return 128 + WTERMSIG(wait_status);
-    }
-    return 1;
+    int status = smallclueRunProgram("watch", name, run);
+    argv[0] = name;
+    return status;
 }
 
-static int smallclueWatchRunCommand(int argc, char **argv) {
+static int smallclueWatchRunCommand(int argc, char **argv, char *line) {
     if (argc <= 0 || !argv || !argv[0] || argv[0][0] == '\0') {
         return 127;
     }
     const SmallclueApplet *applet = smallclueFindApplet(argv[0]);
+    if (!applet) {
+        return smallclueWatchRunExternalCommand(argv, line);
+    }
     const char *dbg = getenv("SMALLCLUE_DEBUG");
     char label[96] = {0};
     size_t used = 0;
@@ -15080,12 +14525,6 @@ static int smallclueWatchRunCommand(int argc, char **argv) {
     }
     label[used] = '\0';
 
-    char shell_cwd[PATH_MAX];
-    const char *resolve_cwd = NULL;
-    if (vprocShellGetcwdShim(shell_cwd, sizeof(shell_cwd)) != NULL && shell_cwd[0] == '/') {
-        resolve_cwd = shell_cwd;
-    }
-
     VProc *active_vp = vprocCurrent();
     int shell_pid = vprocGetShellSelfPid();
     bool force_new_vproc = !(active_vp && vprocPid(active_vp) > 0 && vprocPid(active_vp) != shell_pid);
@@ -15094,8 +14533,7 @@ static int smallclueWatchRunCommand(int argc, char **argv) {
                                          label[0] ? label : argv[0],
                                          force_new_vproc,
                                          false);
-    int status = applet ? smallclueDispatchApplet(applet, argc, argv)
-                        : smallclueWatchRunExternalCommand(argc, argv, resolve_cwd);
+    int status = smallclueDispatchApplet(applet, argc, argv);
     if (scoped) {
         vprocCommandScopeEnd(&scope, status);
         if (dbg && *dbg) {
@@ -15214,7 +14652,7 @@ static int smallclueWatchCommand(int argc, char **argv) {
         }
         fflush(stdout);
 #if defined(PSCAL_TARGET_IOS)
-        status = smallclueWatchRunCommand(cmd_argc, &argv[idx]);
+        status = smallclueWatchRunCommand(cmd_argc, &argv[idx], cmdline ? cmdline : argv[idx]);
 #else
         int sys_rc = system(cmdline ? cmdline : argv[idx]);
         if (sys_rc == -1) {
