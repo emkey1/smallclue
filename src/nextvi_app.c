@@ -393,7 +393,8 @@ static int smallclueSetupTty(void) {
 
 static int smallclueRunEditorChild(int argc, char **argv) {
     /* nextvi expects xterm-ish behavior; advertise xterm-256color so SGR works. */
-    const char *saved_term = getenv("TERM");
+    const char *term = getenv("TERM");
+    char *saved_term = term ? strdup(term) : NULL;
     setenv("TERM", "xterm-256color", 1);
 
     smallclueResetNextviGlobals();
@@ -469,6 +470,7 @@ static int smallclueRunEditorChild(int argc, char **argv) {
 #endif
     if (saved_term) {
         setenv("TERM", saved_term, 1);
+        free(saved_term);
     } else {
         unsetenv("TERM");
     }
@@ -480,25 +482,58 @@ static int smallclueRunEditorIsolated(int argc, char **argv) {
     return status;
 }
 
+typedef struct {
+    NextviThreadArgs *args;
+#if defined(PSCAL_TARGET_IOS)
+    bool activated;
+    bool stdio_swapped;
+    bool runtime_ctx_swapped;
+    VProcSessionStdio *prev_stdio;
+    void *prev_runtime_ctx;
+#endif
+} NextviThreadState;
+
+/* Also when a kill or its tab's end stops the editor: its file must not count as open for ever. */
+static void smallclueEditorThreadEnd(void *opaque) {
+    NextviThreadState *state = (NextviThreadState *)opaque;
+#if defined(PSCAL_TARGET_IOS)
+    if (state->stdio_swapped) {
+        vprocSessionStdioActivate(state->prev_stdio);
+    }
+    if (state->activated) {
+        vprocUnregisterThread(state->args->vp, pthread_self());
+        vprocDeactivate();
+    }
+    if (state->runtime_ctx_swapped && PSCALRuntimeSetCurrentRuntimeContext) {
+        PSCALRuntimeSetCurrentRuntimeContext(state->prev_runtime_ctx);
+    }
+#endif
+    pthread_mutex_lock(&s_nextvi_sessions_lock);
+    nextviSessionUnregisterByThread(pthread_self());
+    pthread_mutex_unlock(&s_nextvi_sessions_lock);
+
+    smallclueFreeThreadArgs(state->args);
+}
+
 static void *smallclueRunEditorThread(void *opaque) {
     NextviThreadArgs *args = (NextviThreadArgs *)opaque;
+    NextviThreadState state = { .args = args };
 #if defined(PSCAL_TARGET_IOS)
-    bool activated = false;
-    bool stdio_swapped = false;
-    bool runtime_ctx_swapped = false;
-    VProcSessionStdio *prev_stdio = NULL;
-    void *prev_runtime_ctx = NULL;
+    int kills = vprocKillsWait();
+#endif
+    pthread_cleanup_push(smallclueEditorThreadEnd, &state);
+#if defined(PSCAL_TARGET_IOS)
     if (PSCALRuntimeGetCurrentRuntimeContext) {
-        prev_runtime_ctx = PSCALRuntimeGetCurrentRuntimeContext();
+        state.prev_runtime_ctx = PSCALRuntimeGetCurrentRuntimeContext();
     }
-    if (PSCALRuntimeSetCurrentRuntimeContext && args && args->runtime_ctx) {
+    if (PSCALRuntimeSetCurrentRuntimeContext && args->runtime_ctx) {
         PSCALRuntimeSetCurrentRuntimeContext(args->runtime_ctx);
-        runtime_ctx_swapped = true;
+        state.runtime_ctx_swapped = true;
     }
-    if (args && args->vp) {
+    if (args->vp) {
         vprocActivate(args->vp);
         vprocRegisterThread(args->vp, pthread_self());
-        activated = true;
+        state.activated = true;
         /*
          * Keep editor relative-path resolution pinned to the invoking shell's
          * cwd. Without this, reused command-scope vprocs can drift and nextvi
@@ -513,35 +548,19 @@ static void *smallclueRunEditorThread(void *opaque) {
             }
         }
     }
-    if (args && args->session_stdio) {
-        prev_stdio = vprocSessionStdioCurrent();
+    if (args->session_stdio) {
+        state.prev_stdio = vprocSessionStdioCurrent();
         vprocSessionStdioActivate(args->session_stdio);
-        stdio_swapped = true;
+        state.stdio_swapped = true;
     }
     sigset_t unblock;
     sigemptyset(&unblock);
     sigaddset(&unblock, SIGWINCH);
     (void)pthread_sigmask(SIG_UNBLOCK, &unblock, NULL);
+    vprocKillsAct(kills);
 #endif
     (void)smallclueRunEditorIsolated(args->argc, args->argv);
-
-#if defined(PSCAL_TARGET_IOS)
-    if (stdio_swapped) {
-        vprocSessionStdioActivate(prev_stdio);
-    }
-    if (activated) {
-        vprocUnregisterThread(args->vp, pthread_self());
-        vprocDeactivate();
-    }
-    if (runtime_ctx_swapped && PSCALRuntimeSetCurrentRuntimeContext) {
-        PSCALRuntimeSetCurrentRuntimeContext(prev_runtime_ctx);
-    }
-#endif
-    pthread_mutex_lock(&s_nextvi_sessions_lock);
-    nextviSessionUnregisterByThread(pthread_self());
-    pthread_mutex_unlock(&s_nextvi_sessions_lock);
-
-    smallclueFreeThreadArgs(args);
+    pthread_cleanup_pop(1);
     return NULL;
 }
 
@@ -580,21 +599,26 @@ int smallclueRunEditor(int argc, char **argv) {
     char *target_path = smallclueDetectTargetPath(argc, argv);
     pthread_mutex_lock(&s_nextvi_sessions_lock);
     if (target_path && nextviSessionPathExists(target_path)) {
-        fprintf(stderr, "%s: %s is already open in another window\n", tool_name, target_path);
+        /* Before the message: a kill ends the thread where it writes. */
         pthread_mutex_unlock(&s_nextvi_sessions_lock);
+        fprintf(stderr, "%s: %s is already open in another window\n", tool_name, target_path);
         smallclueFreeThreadArgs(args);
         free(target_path);
         return 1;
     }
 
     if (nextviSessionEnsureCapacity() != 0) {
-        fprintf(stderr, "%s: unable to track editor session\n", tool_name);
         pthread_mutex_unlock(&s_nextvi_sessions_lock);
+        fprintf(stderr, "%s: unable to track editor session\n", tool_name);
         smallclueFreeThreadArgs(args);
         free(target_path);
         return 1;
     }
 
+#if defined(PSCAL_TARGET_IOS)
+    /* A kill ends the editor's thread, and this one after it: until then the editor uses this one's task. */
+    int kills = vprocKillsWait();
+#endif
     size_t slot_idx = s_nextvi_session_count++;
     s_nextvi_sessions[slot_idx].thread = (pthread_t)0;
     s_nextvi_sessions[slot_idx].path = target_path;
@@ -623,10 +647,13 @@ int smallclueRunEditor(int argc, char **argv) {
         (void)pthread_attr_destroy(&attr);
     }
     if (create_res != 0) {
-        fprintf(stderr, "%s: unable to start editor thread (%s)\n", tool_name, strerror(create_res));
         nextviSessionRemoveIndex(slot_idx);
         pthread_mutex_unlock(&s_nextvi_sessions_lock);
+        fprintf(stderr, "%s: unable to start editor thread (%s)\n", tool_name, strerror(create_res));
         smallclueFreeThreadArgs(args);
+#if defined(PSCAL_TARGET_IOS)
+        vprocKillsAct(kills);
+#endif
         return 1;
     }
 
@@ -635,6 +662,9 @@ int smallclueRunEditor(int argc, char **argv) {
 
     /* Block until the editor thread finishes so the caller's TTY is not reused prematurely. */
     (void)pthread_join(tid, NULL);
+#if defined(PSCAL_TARGET_IOS)
+    vprocKillsAct(kills);
+#endif
     return 0;
 #endif
 }

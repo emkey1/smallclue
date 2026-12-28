@@ -39,6 +39,7 @@ typedef struct PSCALRuntimeContext PSCALRuntimeContext;
 extern uint64_t PSCALRuntimeCurrentSessionId(void) __attribute__((weak_import));
 extern VProcSessionStdio *PSCALRuntimeGetCurrentRuntimeStdio(void) __attribute__((weak_import));
 extern int pscal_micro_go_notify_resize(uint64_t session_id, int cols, int rows) __attribute__((weak_import));
+extern int pscal_micro_go_hang_up(uint64_t session_id) __attribute__((weak_import));
 #endif
 
 typedef struct {
@@ -60,13 +61,19 @@ typedef struct {
     uint64_t session_id;
     int tcell_stdin_fd;
     int tcell_stdout_fd;
+    char *output; /* what micro printed (pscal_micro_output) */
+    size_t output_len;
 } MicroGoLaunchContext;
 
 static pthread_once_t gMicroGoLaunchCtxKeyOnce = PTHREAD_ONCE_INIT;
 static pthread_key_t gMicroGoLaunchCtxKey;
 
 static void microGoLaunchContextDestroy(void *opaque) {
-    free(opaque);
+    MicroGoLaunchContext *ctx = (MicroGoLaunchContext *)opaque;
+    if (ctx) {
+        free(ctx->output);
+    }
+    free(ctx);
 }
 
 static void microGoLaunchContextEnsureKey(void) {
@@ -103,40 +110,114 @@ static void microGoLaunchContextClear(void) {
     ctx->tcell_stdout_fd = -1;
 }
 
-/* The Go runtime calls libc's open, openat, mkdir and mkdirat itself, on threads of its own that
- * no task runs on, so the task's file mask never reached what micro made: the host's did, which
- * follows the first tab's shell. ios/Tools/go_archive_redirect_libc.py points the Go object's
- * calls here, and these make files with the mask of the task that started micro. The Go runtime
- * is one for the app, so the mask is the latest launch's, and its end puts back the one before. */
-static int gMicroGoFileMask = -1;
+/* What micro prints comes on its own thread while the terminal is still raw and shows the editor, so it
+ * is kept for the end. */
+void pscal_micro_output(const char *text, size_t length) {
+    MicroGoLaunchContext *ctx = microGoLaunchContextGet();
+    if (!ctx || !text || length == 0) {
+        return;
+    }
+    char *output = (char *)realloc(ctx->output, ctx->output_len + length);
+    if (!output) {
+        return;
+    }
+    memcpy(output + ctx->output_len, text, length);
+    ctx->output = output;
+    ctx->output_len += length;
+}
+
+static void microWriteOutput(void) {
+    MicroGoLaunchContext *ctx = microGoLaunchContextGet();
+    if (!ctx) {
+        return;
+    }
+    for (size_t off = 0; off < ctx->output_len;) {
+        ssize_t written = write(STDOUT_FILENO, ctx->output + off, ctx->output_len - off);
+        if (written <= 0) {
+            break;
+        }
+        off += (size_t)written;
+    }
+    free(ctx->output);
+    ctx->output = NULL;
+    ctx->output_len = 0;
+}
+
+/* The Go runtime is one for the app, and every open micro is an editor in it. Go calls libc on threads
+ * that no task runs on, so what a task has of its own never reached it: `micro notes.txt` opened
+ * notes.txt in the app's directory, with the mask of the first tab's shell, and micro's own cd moved
+ * every tab's. ios/Tools/go_archive_redirect_libc.py points the Go object's calls at the pscal_go_*
+ * below. They make files with the mask of the task that has the editor, and take a name as that task
+ * would: a relative one against its cwd, which micro's cd moves for it alone, and an app path such as
+ * /home/x as the host's. One editor works at a time, and Go says which (pscal_micro_editor_bound). */
+typedef struct MicroEditor {
+    uint64_t session_id;
+    int mask;
+    char cwd[PATH_MAX];
+    struct MicroEditor *next;
+} MicroEditor;
+
+static pthread_mutex_t gMicroEditorsMu = PTHREAD_MUTEX_INITIALIZER;
+static MicroEditor *gMicroEditors = NULL;
+static MicroEditor *gMicroEditorAtWork = NULL;
+
+static void microEditorAdd(MicroEditor *editor, uint64_t session_id) {
+    mode_t mask = vprocUmaskShim(0);
+    (void)vprocUmaskShim(mask);
+    editor->session_id = session_id;
+    editor->mask = (int)mask;
+    if (!vprocGetcwdShim(editor->cwd, sizeof(editor->cwd))) {
+        editor->cwd[0] = '\0';
+    }
+    pthread_mutex_lock(&gMicroEditorsMu);
+    editor->next = gMicroEditors;
+    gMicroEditors = editor;
+    pthread_mutex_unlock(&gMicroEditorsMu);
+}
+
+static void microEditorRemove(MicroEditor *editor) {
+    pthread_mutex_lock(&gMicroEditorsMu);
+    for (MicroEditor **at = &gMicroEditors; *at; at = &(*at)->next) {
+        if (*at == editor) {
+            *at = editor->next;
+            break;
+        }
+    }
+    if (gMicroEditorAtWork == editor) {
+        gMicroEditorAtWork = NULL;
+    }
+    pthread_mutex_unlock(&gMicroEditorsMu);
+}
+
+void pscal_micro_editor_bound(uint64_t session_id) {
+    pthread_mutex_lock(&gMicroEditorsMu);
+    MicroEditor *editor = gMicroEditors;
+    while (editor && editor->session_id != session_id) {
+        editor = editor->next;
+    }
+    gMicroEditorAtWork = editor;
+    pthread_mutex_unlock(&gMicroEditorsMu);
+}
 
 static int microGoFileMask(void) {
-    return __atomic_load_n(&gMicroGoFileMask, __ATOMIC_RELAXED);
+    pthread_mutex_lock(&gMicroEditorsMu);
+    int mask = gMicroEditorAtWork ? gMicroEditorAtWork->mask : -1;
+    pthread_mutex_unlock(&gMicroEditorsMu);
+    return mask;
 }
-
-static int microGoFileMaskSet(int mask) {
-    return __atomic_exchange_n(&gMicroGoFileMask, mask, __ATOMIC_RELAXED);
-}
-
-/* The Go runtime's libc calls take the whole app's working directory, which no tab's cd moves,
- * so `micro notes.txt` opened and saved notes.txt in the app's directory, not the shell's, and
- * micro's own cd moved every tab's. Its path calls come here too (go_archive_redirect_libc.py),
- * and resolve as the task's own would: a relative name against the cwd of the task that started
- * micro, which micro's cd moves for it alone, and an app path such as /home/x to the host's. Like
- * the mask, the cwd is the latest launch's, and its end puts back the one before. */
-static pthread_mutex_t gMicroGoCwdMu = PTHREAD_MUTEX_INITIALIZER;
-static char gMicroGoCwd[PATH_MAX];
 
 static void microGoCwdGet(char out[PATH_MAX]) {
-    pthread_mutex_lock(&gMicroGoCwdMu);
-    memcpy(out, gMicroGoCwd, PATH_MAX);
-    pthread_mutex_unlock(&gMicroGoCwdMu);
+    pthread_mutex_lock(&gMicroEditorsMu);
+    snprintf(out, PATH_MAX, "%s", gMicroEditorAtWork ? gMicroEditorAtWork->cwd : "");
+    pthread_mutex_unlock(&gMicroEditorsMu);
 }
 
 static void microGoCwdSet(const char *cwd) {
-    pthread_mutex_lock(&gMicroGoCwdMu);
-    snprintf(gMicroGoCwd, sizeof(gMicroGoCwd), "%s", cwd ? cwd : "");
-    pthread_mutex_unlock(&gMicroGoCwdMu);
+    pthread_mutex_lock(&gMicroEditorsMu);
+    if (gMicroEditorAtWork) {
+        snprintf(gMicroEditorAtWork->cwd, PATH_MAX, "%s", cwd);
+    }
+    pthread_mutex_unlock(&gMicroEditorsMu);
 }
 
 /* The host path for a path micro names, or NULL with errno set. A name relative to another
@@ -1034,6 +1115,13 @@ static void microInputGateNote(uint64_t session_id, int what) {
     pthread_mutex_unlock(&gMicroInputGateMu);
 }
 
+static void microInputGateClose(MicroInputGate *gate) {
+    pthread_mutex_lock(&gMicroInputGateMu);
+    gate->closed = true;
+    pthread_cond_broadcast(&gMicroInputGateCond);
+    pthread_mutex_unlock(&gMicroInputGateMu);
+}
+
 void pscal_micro_input_ready(uint64_t session_id) {
     microInputGateNote(session_id, MICRO_INPUT_READY);
 }
@@ -1173,6 +1261,7 @@ typedef struct {
     VProcSessionStdio *session_stdio;
     volatile sig_atomic_t *stop_requested;
     MicroInputGate *gate; /* micro's input only */
+    bool ended;
 } MicroIoBridgeThreadCtx;
 
 typedef struct {
@@ -1181,6 +1270,8 @@ typedef struct {
     int saved_host_stdout;
     int saved_host_stderr;
     uint64_t session_id;
+    int task_pid;
+    bool hung_up;
     int pty_master;
     int pty_slave;
     bool pty_use_shim;
@@ -1355,6 +1446,11 @@ static void *microIoBridgeThreadMain(void *opaque) {
         size_t off = 0;
         while (off < (size_t)nr) {
             ssize_t nw = microIoBridgeWrite(ctx, buf + off, (size_t)nr - off);
+            if (nw <= 0 && ctx->write_session_output) {
+                /* The tab has gone, and micro with it soon. Until then it must not wait for this to be
+                 * read: it has the lock of every editor while it writes. */
+                break;
+            }
             if (nw <= 0) {
                 exit_reason = (nw < 0) ? "write-error" : "write-zero";
                 exit_errno = (nw < 0) ? errno : 0;
@@ -1389,6 +1485,7 @@ cleanup:
         vprocUnregisterThread(ctx->vp, pthread_self());
         vprocDeactivate();
     }
+    __atomic_store_n(&ctx->ended, true, __ATOMIC_RELEASE);
     return NULL;
 }
 
@@ -1443,6 +1540,16 @@ static bool microBridgeApplySessionWinsize(MicroHostStdioBridge *bridge,
     return true;
 }
 
+/* A kill or the end of its tab can't reach micro, whose thread is in Go's code: a cancel there takes the
+ * whole app down, so they wait (vprocKillsWait). This asks micro to leave, and again until it hears. */
+static void microBridgeHangUpIfKilled(MicroHostStdioBridge *bridge) {
+    if (bridge->hung_up || vprocTaskDyingSignal(bridge->task_pid) == 0) {
+        return;
+    }
+    microInputGateClose(&bridge->input_gate);
+    bridge->hung_up = pscal_micro_go_hang_up && pscal_micro_go_hang_up(bridge->session_id) != 0;
+}
+
 static void *microBridgeResizeThreadMain(void *opaque) {
     MicroHostStdioBridge *bridge = (MicroHostStdioBridge *)opaque;
     bool vproc_active = false;
@@ -1458,9 +1565,12 @@ static void *microBridgeResizeThreadMain(void *opaque) {
     sigemptyset(&blocked);
     sigaddset(&blocked, SIGPIPE);
     (void)pthread_sigmask(SIG_BLOCK, &blocked, NULL);
-    while (!bridge->stop_requested) {
-        (void)microBridgeApplySessionWinsize(bridge, false, true);
-        usleep(150000);
+    for (unsigned turn = 0; !bridge->stop_requested; turn++) {
+        if (turn % 3 == 0) {
+            (void)microBridgeApplySessionWinsize(bridge, false, true);
+        }
+        microBridgeHangUpIfKilled(bridge);
+        usleep(50000);
     }
     if (vproc_active) {
         vprocUnregisterThread(bridge->vp, pthread_self());
@@ -1584,6 +1694,8 @@ static bool microHostStdioBridgeSetup(MicroHostStdioBridge *bridge,
     }
     bridge->session_id = session_id;
     bridge->session_stdio = session_stdio;
+    VProc *task = vprocCurrent();
+    bridge->task_pid = task ? vprocPid(task) : 0;
     microResizeTracef("[micro-resize] micro bridgeSetup session=%llu session_stdio=%p preferred=%llu",
                       (unsigned long long)bridge->session_id,
                       (void *)bridge->session_stdio,
@@ -1832,11 +1944,10 @@ static bool microHostStdioBridgeSetup(MicroHostStdioBridge *bridge,
                       bridge->pty_master,
                       bridge->pty_slave,
                       bridge->pty_use_shim ? 1 : 0);
-    if (vprocHostPthreadCreate(&bridge->resize_thread, NULL, microBridgeResizeThreadMain, bridge) == 0) {
-        bridge->resize_thread_started = true;
-    } else if (microDebugEnabled()) {
-        fprintf(stderr, "[micro-bridge] resize thread create failed errno=%d\n", errno);
+    if (vprocHostPthreadCreate(&bridge->resize_thread, NULL, microBridgeResizeThreadMain, bridge) != 0) {
+        goto fail;
     }
+    bridge->resize_thread_started = true;
     if (microDebugEnabled()) {
         fprintf(stderr,
                 "[micro-bridge] setup ok host_saved=(%d,%d,%d) session=%llu session_stdio=%p pty=(m:%d s:%d mode:%s)\n",
@@ -1872,6 +1983,13 @@ static void microHostStdioBridgeTeardown(MicroHostStdioBridge *bridge) {
         return;
     }
     bridge->active = false;
+    /* The last that micro wrote is the way back from its screen, so it goes out before the stop: with this
+     * end closed its relay comes to the end of it. */
+    microCloseIfOpen(&bridge->output_pipe_write, false);
+    for (int naps = 0; naps < 50 && bridge->output_host_thread_started &&
+                       !__atomic_load_n(&bridge->output_host_ctx.ended, __ATOMIC_ACQUIRE); naps++) {
+        usleep(10000);
+    }
     bridge->stop_requested = 1;
     microBridgeStateSet(bridge->session_id, -1, -1, false);
 
@@ -1893,7 +2011,6 @@ static void microHostStdioBridgeTeardown(MicroHostStdioBridge *bridge) {
     microCloseIfOpen(&bridge->stdin_pipe_read, false);
     microCloseIfOpen(&bridge->stdin_pipe_write, false);
     microCloseIfOpen(&bridge->output_pipe_read, false);
-    microCloseIfOpen(&bridge->output_pipe_write, false);
 
     if (bridge->stdin_thread_started) {
         (void)pthread_join(bridge->stdin_thread, NULL);
@@ -2330,7 +2447,7 @@ static int microExecExternalBinary(int argc, char **argv) {
 }
 #endif
 
-int smallclueRunMicro(int argc, char **argv) {
+static int microRun(int argc, char **argv) {
 #if defined(PSCAL_TARGET_IOS)
     uint64_t launchSessionId = 0;
     VProcSessionStdio *launchSession = vprocSessionStdioCurrent();
@@ -2525,20 +2642,11 @@ int smallclueRunMicro(int argc, char **argv) {
     int status = 1;
 #if defined(PSCAL_TARGET_IOS)
     vprocProtectKqueueCloseEnter();
-    mode_t taskMask = vprocUmaskShim(0);
-    (void)vprocUmaskShim(taskMask);
-    int outerGoMask = microGoFileMaskSet((int)taskMask);
-    char outerGoCwd[PATH_MAX];
-    microGoCwdGet(outerGoCwd);
-    char taskCwd[PATH_MAX];
-    if (!vprocGetcwdShim(taskCwd, sizeof(taskCwd))) {
-        taskCwd[0] = '\0';
-    }
-    microGoCwdSet(taskCwd);
+    MicroEditor editor;
+    microEditorAdd(&editor, pscal_micro_current_session_id());
     extern int pscal_micro_main_entry(int argc, char **argv);
     status = pscal_micro_main_entry(launchArgc, launchArgv);
-    microGoCwdSet(outerGoCwd);
-    (void)microGoFileMaskSet(outerGoMask);
+    microEditorRemove(&editor);
     vprocProtectKqueueCloseExit();
 #else
     status = pscal_micro_main_entry(launchArgc, launchArgv);
@@ -2581,9 +2689,20 @@ int smallclueRunMicro(int argc, char **argv) {
 #endif
     free(patchedArgv);
     microRestoreEnvironment(&envBackup);
-#if defined(PSCAL_TARGET_IOS)
-#endif
     return status;
+}
+
+int smallclueRunMicro(int argc, char **argv) {
+#if defined(PSCAL_TARGET_IOS)
+    /* A kill acts once micro has left (microBridgeHangUpIfKilled) and the terminal is as it was. */
+    int kills = vprocKillsWait();
+    int status = microRun(argc, argv);
+    vprocKillsAct(kills);
+    microWriteOutput();
+    return status;
+#else
+    return microRun(argc, argv);
+#endif
 }
 
 #if defined(PSCAL_TARGET_IOS)

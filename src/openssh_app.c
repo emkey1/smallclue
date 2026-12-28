@@ -1473,6 +1473,8 @@ static void *smallclueRunOpensshEntryThread(void *arg) {
     smallclueOpensshThreadContext *ctx = (smallclueOpensshThreadContext *)arg;
     smallclueOpensshThreadState state = {0};
     state.ctx = ctx;
+    /* Until the end below is certain to run: the starter waits for it. */
+    int kills = vprocKillsWait();
     if (ctx && ctx->vp) {
         vprocActivate(ctx->vp);
         vprocRegisterThread(ctx->vp, pthread_self());
@@ -1502,6 +1504,7 @@ static void *smallclueRunOpensshEntryThread(void *arg) {
     int status = 255;
     /* Out here, past the setjmps in the run: exit() in the client jumps back to those. */
     pthread_cleanup_push(smallclueOpensshThreadEnd, &state);
+    vprocKillsAct(kills);
     status = smallclueRunOpensshEntryOnce(ctx->label, ctx->entry, ctx->argc, ctx->argv);
     /* Here, not in the thread's return value: PTHREAD_CANCELED is (void *)1, the
      * same as a client's exit status of 1. */
@@ -1600,11 +1603,14 @@ static int smallclueRunOpensshEntry(const char *label, int (*entry)(int, char **
         }
         (void)pthread_attr_setstacksize(&attr, stack_size);
     }
+    /* ctx is on this stack, and until the thread has begun a kill reaches this one too. */
+    int kills = vprocKillsWait();
     int err = pthread_create(&thread, attrp, smallclueRunOpensshEntryThread, &ctx);
     if (attrp) {
         pthread_attr_destroy(&attr);
     }
     if (err != 0) {
+        vprocKillsAct(kills);
         if (watch_interrupt) {
             (void)vprocSigprocmask(vprocPid(vp), SIG_SETMASK, &saved_mask, NULL);
         }
@@ -1620,6 +1626,7 @@ static int smallclueRunOpensshEntry(const char *label, int (*entry)(int, char **
     if (ctx.session_id != 0 && pscalRuntimeRegisterShellThread) {
         pscalRuntimeRegisterShellThread(ctx.session_id, ctx.caller_tid);
     }
+    vprocKillsAct(kills);
     if (!ctx.returned && !interrupted) {
         /* A signal ended the task, so the caller doesn't go back to it. */
         return 128 + SIGINT;
