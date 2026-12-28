@@ -286,14 +286,14 @@ static char *smallclueHostRealpathPath(const char *path, char *resolved, size_t 
         return NULL;
     }
     typedef char *(*SmallclueRealpathFn)(const char *, char *);
-    static SmallclueRealpathFn realpath_fn = NULL;
-    static bool attempted = false;
-    if (!attempted) {
-        attempted = true;
+    static _Atomic(SmallclueRealpathFn) found = NULL;
+    SmallclueRealpathFn realpath_fn = atomic_load(&found);
+    if (!realpath_fn) {
         realpath_fn = (SmallclueRealpathFn)dlsym(RTLD_NEXT, "realpath");
         if (!realpath_fn) {
             realpath_fn = (SmallclueRealpathFn)dlsym(RTLD_DEFAULT, "realpath");
         }
+        atomic_store(&found, realpath_fn);
     }
     if (!realpath_fn) {
         errno = ENOSYS;
@@ -315,14 +315,14 @@ static int smallclueHostStatPath(const char *path, struct stat *st) {
         return -1;
     }
     typedef int (*SmallclueStatFn)(const char *, struct stat *);
-    static SmallclueStatFn stat_fn = NULL;
-    static bool attempted = false;
-    if (!attempted) {
-        attempted = true;
+    static _Atomic(SmallclueStatFn) found = NULL;
+    SmallclueStatFn stat_fn = atomic_load(&found);
+    if (!stat_fn) {
         stat_fn = (SmallclueStatFn)dlsym(RTLD_NEXT, SMALLCLUE_STAT_SYMBOL);
         if (!stat_fn) {
             stat_fn = (SmallclueStatFn)dlsym(RTLD_DEFAULT, SMALLCLUE_STAT_SYMBOL);
         }
+        atomic_store(&found, stat_fn);
     }
     if (!stat_fn) {
         errno = ENOSYS;
@@ -1454,7 +1454,7 @@ static bool smallclueColourWanted(void) {
 /* True while rendering markdown for the screen. Saved and restored around the
  * render like gMarkdownFromHtml, and false everywhere else -- markdownExtractTitle
  * runs outside a render and must hand the document list plain text. */
-static bool gMarkdownMarks = false;
+static _Thread_local bool gMarkdownMarks = false;
 
 static const char *markdownSgrForMark(char code) {
     switch (code) {
@@ -5631,7 +5631,7 @@ static bool smallclueReadMemStats(size_t *used_kb, size_t *free_kb) {
 }
 
 static bool smallclueReadCpuStats(double *usr, double *sys, double *nice, double *idle) {
-    static uint64_t prev_user = 0, prev_sys = 0, prev_nice = 0, prev_idle = 0;
+    static _Thread_local uint64_t prev_user = 0, prev_sys = 0, prev_nice = 0, prev_idle = 0;
     host_cpu_load_info_data_t cpuinfo;
     mach_msg_type_number_t count = HOST_CPU_LOAD_INFO_COUNT;
     if (host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, (host_info_t)&cpuinfo, &count) != KERN_SUCCESS) {
@@ -7290,7 +7290,7 @@ static int pagerLastMdLinkIndex(void) {
 /* Armed immediately before the one pager_file call that renders markdown, and
  * cleared by it. Sticky would mean a later `less` of an arbitrary file
  * inherited the permission to expand markers. */
-static bool pager_sgr_marks = false;
+static _Thread_local bool pager_sgr_marks = false;
 
 static void pagerSetSgrMarks(bool on) {
     pager_sgr_marks = on;
@@ -8776,7 +8776,7 @@ static bool markdownLooksLikeNewsMetaLine(const char *line);
  * saved and restored around each render rather than initialised once --
  * the same treatment gMarkdownActiveLinks gets, and for the same reason.
  */
-static bool gMarkdownFromHtml = false;
+static _Thread_local bool gMarkdownFromHtml = false;
 
 static bool markdownLineLooksLikeLinkOnly(const char *line) {
     if (!line || !*line) {
@@ -9291,8 +9291,8 @@ typedef struct {
     char *target;
 } MarkdownRefDef;
 
-static MarkdownRefDef *gMarkdownRefs = NULL;
-static size_t gMarkdownRefCount = 0;
+static _Thread_local MarkdownRefDef *gMarkdownRefs = NULL;
+static _Thread_local size_t gMarkdownRefCount = 0;
 
 static void markdownRefsClear(void) {
     for (size_t i = 0; i < gMarkdownRefCount; ++i) {
@@ -10450,17 +10450,17 @@ static bool markdownExtractListItem(char *line, char **content, char *firstPrefi
 /* Prefix for the paragraph currently being accumulated. Non-empty only for a
  * continuation paragraph inside a list item, so it lines up under the bullet
  * instead of jumping back to the margin. Cleared by the flush that spends it. */
-static char gMarkdownParagraphPrefix[32] = "";
-static char gMarkdownParagraphPrefixSub[32] = "";
+static _Thread_local char gMarkdownParagraphPrefix[32] = "";
+static _Thread_local char gMarkdownParagraphPrefixSub[32] = "";
 /* The paragraph being accumulated is a list item, so it must not end with a
  * blank line of its own. A markdown list is tight or loose according to
  * whether ITS SOURCE has blank lines between the items, and the only way to
  * preserve that is to let the blank lines in the source produce the blank
  * lines in the output. Emitting one after every item made every list loose. */
-static bool gMarkdownParagraphIsListItem = false;
+static _Thread_local bool gMarkdownParagraphIsListItem = false;
 /* A line ended with two spaces: markdown's hard break. The paragraph is
  * flushed early to honour it, so this flush must not also close the block. */
-static bool gMarkdownParagraphHardBreak = false;
+static _Thread_local bool gMarkdownParagraphHardBreak = false;
 
 static void markdownFlushParagraph(FILE *out, char **paragraph, size_t *length, int wrap_width) {
     if (!paragraph || !*paragraph || !length || *length == 0) {
@@ -13622,6 +13622,26 @@ static size_t smallclueCurlWriteMemoryCallback(void *contents, size_t size, size
     buffer->data[buffer->len] = '\0';
     return bytes;
 }
+
+/* curl asks this while it works. *clientp gets the status to end with: Ctrl-C, or a kill. */
+static int smallclueCurlStopCallback(void *clientp, curl_off_t dltotal, curl_off_t dlnow,
+                                     curl_off_t ultotal, curl_off_t ulnow) {
+    (void)dltotal;
+    (void)dlnow;
+    (void)ultotal;
+    (void)ulnow;
+    int *stopped = (int *)clientp;
+    return *stopped != 0 || smallclueShouldAbort(stopped);
+}
+
+/* curl_easy_perform for a tool. *stopped is 0, or the status of a tool that is to end. */
+static CURLcode smallclueCurlPerform(CURL *curl, int *stopped) {
+    *stopped = 0;
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, smallclueCurlStopCallback);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, stopped);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    return curl_easy_perform(curl);
+}
 #endif
 
 static void smallclueUrlSuggestFilename(const char *url, char *buffer, size_t buffer_size) {
@@ -13658,8 +13678,8 @@ static void smallclueUrlSuggestFilename(const char *url, char *buffer, size_t bu
     buffer[len] = '\0';
 }
 
-static int smallclueHttpFetch(const char *cmd_name, const char *url, const char *destinationPath,
-                              const SmallclueHttpRequestOptions *reqOpts) {
+static int smallclueHttpFetchWork(const char *cmd_name, const char *url, const char *destinationPath,
+                                  const SmallclueHttpRequestOptions *reqOpts) {
 #if !defined(PSCAL_HAS_LIBCURL)
     (void)reqOpts;
     fprintf(stderr, "%s: networking support is unavailable in this build.\n", cmd_name ? cmd_name : "curl");
@@ -13703,7 +13723,8 @@ static int smallclueHttpFetch(const char *cmd_name, const char *url, const char 
             curl_easy_setopt(curl, CURLOPT_HEADERDATA, headerFile);
         }
     }
-    CURLcode res = curl_easy_perform(curl);
+    int stopped = 0;
+    CURLcode res = smallclueCurlPerform(curl, &stopped);
     if (close_dest) {
         fclose(dest);
     } else {
@@ -13713,6 +13734,10 @@ static int smallclueHttpFetch(const char *cmd_name, const char *url, const char 
         fclose(headerFile);
     }
     if (headerList) curl_slist_free_all(headerList);
+    if (stopped) {
+        curl_easy_cleanup(curl);
+        return stopped;
+    }
     long httpCode = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
     char failDetail[96] = "";
@@ -13744,8 +13769,22 @@ static int smallclueHttpFetch(const char *cmd_name, const char *url, const char 
 #endif
 }
 
-static int smallclueHttpFetchToMemory(const char *cmd_name, const char *url, char **data_out, size_t *len_out,
-                                      const SmallclueHttpRequestOptions *reqOpts) {
+/* curl can't be left half way: its locks are for every program in the app. So a kill waits until the
+ * transfer is through, and smallclueCurlStopCallback makes that soon. 128 and more: the tool is to end. */
+static int smallclueHttpFetch(const char *cmd_name, const char *url, const char *destinationPath,
+                              const SmallclueHttpRequestOptions *reqOpts) {
+#if defined(PSCAL_TARGET_IOS)
+    int kills = vprocKillsWait();
+#endif
+    int status = smallclueHttpFetchWork(cmd_name, url, destinationPath, reqOpts);
+#if defined(PSCAL_TARGET_IOS)
+    vprocKillsAct(kills);
+#endif
+    return status;
+}
+
+static int smallclueHttpFetchToMemoryWork(const char *cmd_name, const char *url, char **data_out, size_t *len_out,
+                                          const SmallclueHttpRequestOptions *reqOpts) {
 #if !defined(PSCAL_HAS_LIBCURL)
     (void)data_out;
     (void)len_out;
@@ -13780,13 +13819,16 @@ static int smallclueHttpFetchToMemory(const char *cmd_name, const char *url, cha
     }
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, smallclueCurlWriteMemoryCallback);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &buffer);
-    CURLcode res = curl_easy_perform(curl);
+    int stopped = 0;
+    CURLcode res = smallclueCurlPerform(curl, &stopped);
     if (headerList) curl_slist_free_all(headerList);
     if (res != CURLE_OK) {
-        fprintf(stderr, "%s: %s: %s\n", cmd_name ? cmd_name : "curl", url, curl_easy_strerror(res));
+        if (!stopped) {
+            fprintf(stderr, "%s: %s: %s\n", cmd_name ? cmd_name : "curl", url, curl_easy_strerror(res));
+        }
         curl_easy_cleanup(curl);
         free(buffer.data);
-        return 1;
+        return stopped ? stopped : 1;
     }
     if (!buffer.data) {
         buffer.data = strdup("");
@@ -13803,6 +13845,17 @@ static int smallclueHttpFetchToMemory(const char *cmd_name, const char *url, cha
 #endif
 }
 
+static int smallclueHttpFetchToMemory(const char *cmd_name, const char *url, char **data_out, size_t *len_out,
+                                      const SmallclueHttpRequestOptions *reqOpts) {
+#if defined(PSCAL_TARGET_IOS)
+    int kills = vprocKillsWait();
+#endif
+    int status = smallclueHttpFetchToMemoryWork(cmd_name, url, data_out, len_out, reqOpts);
+#if defined(PSCAL_TARGET_IOS)
+    vprocKillsAct(kills);
+#endif
+    return status;
+}
 
 static void smallcluePrintAppletList(FILE *out, const char *heading, bool color) {
     if (!out) {
@@ -14265,8 +14318,8 @@ static bool smallclueLicensesResolvePath(const char *filename, char *out, size_t
 /* The entries whose file is installed here. The app ships every one; a Linux
  * system has only what it was built with (no SDL2 or hterm in a rootfs), and a
  * menu of entries that all say "not found" is not a list of licences. */
-static size_t gSmallclueLicensesShown[sizeof(kSmallclueLicenses) / sizeof(kSmallclueLicenses[0])];
-static size_t gSmallclueLicensesShownCount = 0;
+static _Thread_local size_t gSmallclueLicensesShown[sizeof(kSmallclueLicenses) / sizeof(kSmallclueLicenses[0])];
+static _Thread_local size_t gSmallclueLicensesShownCount = 0;
 
 static void smallclueLicensesCollect(void) {
     gSmallclueLicensesShownCount = 0;
@@ -18752,6 +18805,9 @@ add_header_long:
         if (rc != 0) {
             status = rc;
         }
+        if (rc >= 128) {
+            break;
+        }
     }
 done:
 #undef CURL_FAIL
@@ -19109,6 +19165,10 @@ static int smallclueWgetRun(int argc, char **argv, char *userpwdBuf, size_t user
             if (madeName && lstat(destination, &after) == 0 && S_ISREG(after.st_mode) && after.st_size == 0) {
                 unlink(destination);
             }
+            if (rc >= 128) {
+                status = rc;
+                break;
+            }
             /* wget's exit statuses: 8 the server said no, 5 TLS, 4 the
              * network; the first failure is the one reported. */
             int code = curlCode == 22 ? 8
@@ -19465,7 +19525,7 @@ static void smallclueAppStdinKeyInit(void) {
 
 static int smallclueAppStdinRead(void *cookie, char *buf, int size) {
     (void)cookie;
-    return (int)read(STDIN_FILENO, buf, (size_t)size);
+    return vprocStreamRead((FILE *)pthread_getspecific(gAppStdinKey), STDIN_FILENO, buf, size);
 }
 
 FILE *smallclueAppStdin(void) {
@@ -23823,11 +23883,25 @@ int smallclueDispatchApplet(const SmallclueApplet *applet, int argc, char **argv
     optind = 1;
     clearerr(stdout);
 #if defined(PSCAL_TARGET_IOS)
-    static _Thread_local int dispatchDepth = 0;
-    smallclueAppStdinReset(dispatchDepth > 0);
-    dispatchDepth++;
-    int appletStatus = gnuRunGuarded(applet->name, applet->entry, argc, argv);
-    dispatchDepth--;
+    void *const guard = gnuGuardHere();
+    smallclueAppStdinReset(guard != NULL);
+    /* Where the applet comes out when it is killed on a thread that has to go on without it, or when a
+     * program it became by exec has ended. */
+    VProcProgramFrame programFrame;
+    programFrame.pushed = false;
+    volatile int appletStatus = 0;
+    int jumped = setjmp(programFrame.env);
+    if (jumped == 0) {
+        vprocProgramFramePush(&programFrame);
+        appletStatus = gnuRunGuarded(applet->name, applet->entry, argc, argv);
+        if (!guard) {
+            vprocStreamGiveBack(smallclueAppStdin(), STDIN_FILENO);
+        }
+    } else {
+        appletStatus = vprocProgramFrameStatus(&programFrame, jumped);
+        gnuGuardReturnTo(guard);
+    }
+    vprocProgramFramePop(&programFrame);
     shellRuntimeIdsMayHaveChanged();
     int finishedStatus = smallclueFinishOutput(applet, appletStatus);
     /* Its task was killed on a thread that can't be cancelled, by its own write to a pipe whose

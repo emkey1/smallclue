@@ -51,6 +51,13 @@ char *gnuStrdup(const char *s);
 char *gnuStrndup(const char *s, size_t n);
 /* Runs entry(argc, argv) as the command called name, which gnuGrow ends. */
 int gnuRunGuarded(const char *name, int (*entry)(int, char **), int argc, char **argv);
+/* The guarded run this thread is in, NULL for none. What jumps out of one says where it went back to. */
+void *gnuGuardHere(void);
+void gnuGuardReturnTo(void *guard);
+
+/* For a loop that can go on for long without reading or writing. In the PSCAL app a kill or Ctrl-C ends
+ * the command here, and this does not return. Elsewhere the signal does that by itself. */
+void gnuKillPoint(void);
 
 /* GNU's yesno(): one line from stdin, yes when it starts with y or Y. */
 bool gnuYes(void);

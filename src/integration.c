@@ -3,6 +3,7 @@
 #include "backend_ast/builtin.h"
 #include "core/utils.h"
 #include "vm/vm.h"
+#include "gnu_util.h"
 
 #include <pthread.h>
 #include <stdbool.h>
@@ -264,6 +265,7 @@ static Value smallclueInvokeBuiltin(VM *vm, int arg_count, Value *args, const ch
 
         void *program_env = shellRuntimeProgramEnvEnter ? shellRuntimeProgramEnvEnter() : NULL;
         void *program_locale = vprocLocaleSave();
+        void *const guard = gnuGuardHere();
         jmp_buf exit_env;
         volatile int exit_status_sink = 0;
         bool override_active = false;
@@ -289,7 +291,7 @@ static Value smallclueInvokeBuiltin(VM *vm, int arg_count, Value *args, const ch
         {
             int killed_status = setjmp(program_frame.env);
             if (killed_status != 0) {
-                /* A signal it sent itself, or a program it exec'd that has ended. */
+                /* A signal it sent itself or looked for, or a program it exec'd that has ended. */
                 status = vprocProgramFrameStatus(&program_frame, killed_status);
                 goto smallclue_dispatch_done;
             }
@@ -299,6 +301,7 @@ static Value smallclueInvokeBuiltin(VM *vm, int arg_count, Value *args, const ch
         status = smallclueDispatchApplet(applet, argc, argv);
 #if defined(PSCAL_TARGET_IOS)
 smallclue_dispatch_done:
+        gnuGuardReturnTo(guard);
         vprocProgramFramePop(&program_frame);
         vprocLocaleRestore(program_locale);
         if (shellRuntimeProgramEnvLeave) {

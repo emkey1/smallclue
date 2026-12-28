@@ -1750,6 +1750,7 @@ static void *smallclueRunSshSessionThread(void *arg) {
     int kernel_pid = vprocEnsureKernelPid();
     VProcSessionStdio *session_stdio = vprocSessionStdioCreate();
     if (!session_stdio) {
+        vprocSessionPtyUnregister(ctx->session_id);
         smallclueCloseSessionFds(ctx);
         smallclueSshSessionNotifyExit(ctx->session_id, status);
         smallclueFreeArgv(ctx->argv, ctx->argc);
@@ -1993,6 +1994,7 @@ int PSCALRuntimeCreateSshSession(int argc,
     if (PSCALRuntimeRegisterSessionContext) {
         PSCALRuntimeRegisterSessionContext(session_id);
     }
+    vprocSessionPtyRegister(session_id, pty_slave, pty_master);
 
     pthread_t thread;
     int err = vprocHostPthreadCreate(&thread, NULL, smallclueRunSshSessionThread, ctx);
@@ -2007,6 +2009,7 @@ int PSCALRuntimeCreateSshSession(int argc,
         if (PSCALRuntimeUnregisterSessionContext) {
             PSCALRuntimeUnregisterSessionContext(session_id);
         }
+        vprocSessionPtyUnregister(session_id);
         smallclueFreeArgv(ctx->argv, ctx->argc);
         smallclueCloseSessionFds(ctx);
         free(ctx);

@@ -7,6 +7,7 @@
 #include "awk_interp.h"
 #include "awk_value.h"
 #include "awk_mem.h"
+#include "gnu_util.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -177,6 +178,7 @@ typedef struct {
     int exitCode;
     bool exiting;
     bool fatal;          /* a run-time error: no more output, no END */
+    unsigned int statements;  /* run so far, see awkExec */
 
     char *record;
     char **fields;
@@ -1605,6 +1607,8 @@ static void awkDoPrintf(AwkNode *n) {
 /* ---------------- Statement execution ---------------- */
 
 static AwkSignal awkExec(AwkNode *n) {
+    /* A program may loop without reading or writing. */
+    if ((++gInterp.statements & 15) == 0) gnuKillPoint();
     /* exit inside a function, or a run-time error, ends the rule here */
     if (gInterp.exiting) return AWK_SIG_EXIT;
     if (!n) return AWK_SIG_NORMAL;

@@ -838,7 +838,8 @@ static bool grepFd(Grep *g, int fd, const char *name) {
         free(held);
         return false;
     }
-    intmax_t lineno = 0, offset = 0, selectedCount = 0, afterLeft = 0;
+    intmax_t lineno = 0, offset = 0, selectedCount = 0, afterLeft = 0, afterSelected = 0;
+    const off_t start = fd == STDIN_FILENO && g->maxCount >= 0 ? lseek(fd, 0, SEEK_CUR) : -1;
     bool eof = false, stop = false, binary = false, anySelected = false;
     intmax_t selectedAfterNul = 0;
     while (!stop) {
@@ -886,6 +887,7 @@ static bool grepFd(Grep *g, int fd, const char *name) {
         if (sel) {
             selectedCount++;
             anySelected = true;
+            afterSelected = offset + (intmax_t)lineLen + (nl ? 1 : 0);
             if (f.binaryNow) selectedAfterNul++;
             if (g->quiet) {
                 g->anyMatch = true;
@@ -948,6 +950,10 @@ static bool grepFd(Grep *g, int fd, const char *name) {
         free(held);
     }
     free(buf);
+    /* As GNU grep: after -m the next command that shares the input goes on behind the last selected line. */
+    if (start >= 0 && selectedCount >= g->maxCount && !g->quiet && !g->listWith && !g->listWithout) {
+        (void)lseek(fd, start + (off_t)afterSelected, SEEK_SET);
+    }
     if (binary && g->binary == 'w') anySelected = false;
     if (g->count) {
         if (g->withName == 1) {

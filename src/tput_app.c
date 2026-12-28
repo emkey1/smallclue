@@ -628,7 +628,7 @@ static char *tputTparm(const char *cap, const TputValue *params, int paramCount)
     TputValue stack[64];
     int sp = 0;
     long dyn[26] = {0};
-    static long svars[26];
+    static _Thread_local long svars[26];
     TputOut out = {0};
     tputPut(&out, "", 0);
 
@@ -878,7 +878,7 @@ static void tputInitStrings(const TputEntry *e, bool reset) {
 }
 
 /* -x: clear leaves the scrollback alone. */
-static bool tputKeepScrollback = false;
+static _Thread_local bool tputKeepScrollback = false;
 
 /* One capability, with its parameters. Returns tput's exit status. */
 static int tputOne(const TputEntry *e, int argc, char **argv) {

@@ -1544,11 +1544,19 @@ static bool sedReadPattern(SedRun *r, bool append) {
 
 typedef enum { SED_END_PRINT, SED_END_NOPRINT, SED_END_QUIT, SED_END_QUIT_SILENT } SedEnd;
 
+/* A loop such as `:a; ba` neither reads nor writes. */
+static size_t sedJump(const SedCmd *cmd) {
+    gnuKillPoint();
+    return (size_t)cmd->target;
+}
+
 /* Runs the script over the current pattern space. */
 static SedEnd sedExecute(SedRun *r, bool *restartWithoutRead) {
     SedProgram *prog = r->prog;
     size_t pc = 0;
     *restartWithoutRead = false;
+    /* A `D` that never empties the pattern space comes here again and again. */
+    gnuKillPoint();
     while (pc < prog->ncmds && !r->quit) {
         SedCmd *cmd = &prog->cmds[pc];
         if (cmd->cmd == ':' || cmd->cmd == '}') {
@@ -1581,18 +1589,18 @@ static SedEnd sedExecute(SedRun *r, bool *restartWithoutRead) {
                     sedOutText(r, r->out, cmd->text, cmd->textLen);
                 return SED_END_NOPRINT;
             case 'b':
-                pc = (size_t)cmd->target;
+                pc = sedJump(cmd);
                 continue;
             case 't':
                 if (r->tflag) {
                     r->tflag = false;
-                    pc = (size_t)cmd->target;
+                    pc = sedJump(cmd);
                     continue;
                 }
                 break;
             case 'T':
                 if (!r->tflag) {
-                    pc = (size_t)cmd->target;
+                    pc = sedJump(cmd);
                     continue;
                 }
                 r->tflag = false;

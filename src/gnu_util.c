@@ -26,6 +26,10 @@
 #include "gnu_regex.h"
 #include "gnu_mode.h"
 #include "gnu_backup.h"
+#if defined(PSCAL_TARGET_IOS)
+#include <pthread.h>
+#include "ios/vproc.h"
+#endif
 
 /* --- gnu_util.h --- */
 
@@ -175,6 +179,26 @@ int gnuRunGuarded(const char *name, int (*entry)(int, char **), int argc, char *
     gnuGuardEnv = outerEnv;
     gnuGuardName = outerName;
     return status;
+}
+
+void *gnuGuardHere(void) {
+    return gnuGuardEnv;
+}
+
+void gnuGuardReturnTo(void *guard) {
+    gnuGuardEnv = (sigjmp_buf *)guard;
+    if (!guard) gnuGuardName = NULL;
+}
+
+void gnuKillPoint(void) {
+#if defined(PSCAL_TARGET_IOS)
+    /* A thread of the command's own is cancelled. The shell's own thread, where some commands run, can't
+     * be: from there the command goes back to where it was started. That look takes a lock, so not each
+     * time. */
+    static _Thread_local unsigned calls;
+    pthread_testcancel();
+    if ((++calls & 63) == 0) vprocDeliverSignalsHere();
+#endif
 }
 
 void gnuWriteError(const char *prog, int err) {

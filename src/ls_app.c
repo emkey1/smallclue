@@ -376,7 +376,7 @@ typedef struct {
     const Ls *ls;
 } LsSortCtx;
 
-static const Ls *lsSortLs;   /* qsort has no context; set around each sort */
+static _Thread_local const Ls *lsSortLs;   /* qsort has no context; set around each sort */
 
 static int lsCmpName(const LsFile *a, const LsFile *b) {
     return strcmp(a->name, b->name);
@@ -1441,13 +1441,18 @@ int smallclueLsCommand(int argc, char **argv) {
         f.name = gnuStrdup(ops[k]);
         f.path = gnuStrdup(ops[k]);
         f.cmdline = true;
-        bool follow = ls->deref == 'L' || ls->deref == 'H';
+        /* A name with a slash at its end means what the link leads to. */
+        size_t length = strlen(f.path);
+        bool follow = ls->deref == 'L' || ls->deref == 'H' || (length > 0 && f.path[length - 1] == '/');
         if (!lsStat(ls, &f, follow, true)) {
             free(f.name);
             free(f.path);
             continue;
         }
-        if (ls->deref == 'd' && S_ISLNK(f.st.st_mode) && f.linkOk && S_ISDIR(f.linkMode)) stat(f.path, &f.st);
+        struct stat target;
+        if (ls->deref == 'd' && S_ISLNK(f.st.st_mode) && stat(f.path, &target) == 0 && S_ISDIR(target.st_mode)) {
+            f.st = target;
+        }
         lsPush(&files, f);
     }
     ls->status = ls->status;
