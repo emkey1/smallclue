@@ -4446,14 +4446,17 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
     {"touch", "touch [OPTION]... FILE...\n"
            "  Change file timestamps; GNU coreutils compatible\n"
            "  -a -m --time, -c, -h, -d DATE, -r FILE, -t [[CC]YY]MMDDhhmm[.ss]"},
-    {"timeout", "timeout [-s SIGNAL] [-k DURATION] [--preserve-status] DURATION COMMAND [ARG...]\n"
+    {"timeout", "timeout [-fpv] [-s SIGNAL] [-k DURATION] DURATION COMMAND [ARG...]\n"
                 "  Run COMMAND, terminating it if it's still running after DURATION\n"
                 "  DURATION accepts an optional s/m/h/d suffix (default seconds)\n"
-                "  -s SIGNAL: signal to send on timeout (default TERM)\n"
-                "  -k DURATION: send KILL after this additional time if still alive\n"
-                "  --preserve-status: exit with COMMAND's own status instead of 124\n"
+                "  -s, --signal SIGNAL: signal to send on timeout (default TERM)\n"
+                "  -k, --kill-after DURATION: send KILL after this additional time if still alive\n"
+                "  -p, --preserve-status: exit with COMMAND's own status instead of 124\n"
+                "  -f, --foreground: signal COMMAND only, not what it has started\n"
+                "  -v, --verbose: tell on stderr of every signal sent\n"
                 "  Exit 124 on timeout (unless --preserve-status), 125 on usage/setup\n"
-                "  error, 126/127 if COMMAND can't be invoked, else COMMAND's status"},
+                "  error, 126/127 if COMMAND can't be invoked, 137 if KILL was sent,\n"
+                "  else COMMAND's status"},
     {"sv", "sv [-w SEC] status|up|down|restart|start|stop SERVICE...\n"
            "  Control a service runit supervises; SERVICE is a name under\n"
            "  /etc/service or a path. Waits up to SEC (7) for the change"},
@@ -6002,6 +6005,60 @@ static const SmallclueSignalName kSignalNames[] = {
 #ifdef SIGPIPE
     {"PIPE", SIGPIPE},
 #endif
+#ifdef SIGSTOP
+    {"STOP", SIGSTOP},
+#endif
+#ifdef SIGCONT
+    {"CONT", SIGCONT},
+#endif
+#ifdef SIGTSTP
+    {"TSTP", SIGTSTP},
+#endif
+#ifdef SIGTTIN
+    {"TTIN", SIGTTIN},
+#endif
+#ifdef SIGTTOU
+    {"TTOU", SIGTTOU},
+#endif
+#ifdef SIGCHLD
+    {"CHLD", SIGCHLD},
+#endif
+#ifdef SIGWINCH
+    {"WINCH", SIGWINCH},
+#endif
+#ifdef SIGURG
+    {"URG", SIGURG},
+#endif
+#ifdef SIGSEGV
+    {"SEGV", SIGSEGV},
+#endif
+#ifdef SIGBUS
+    {"BUS", SIGBUS},
+#endif
+#ifdef SIGFPE
+    {"FPE", SIGFPE},
+#endif
+#ifdef SIGTRAP
+    {"TRAP", SIGTRAP},
+#endif
+#ifdef SIGSYS
+    {"SYS", SIGSYS},
+#endif
+#ifdef SIGIO
+    {"IO", SIGIO},
+#endif
+#ifdef SIGVTALRM
+    {"VTALRM", SIGVTALRM},
+#endif
+#ifdef SIGPROF
+    {"PROF", SIGPROF},
+#endif
+#ifdef SIGXCPU
+    {"XCPU", SIGXCPU},
+#endif
+#ifdef SIGXFSZ
+    {"XFSZ", SIGXFSZ},
+#endif
 };
 
 static bool smallclueParseSignal(const char *spec, int *out) {
@@ -6024,7 +6081,7 @@ static bool smallclueParseSignal(const char *spec, int *out) {
         *out = (int)val;
         return true;
     }
-    if (spec[0] == 'S' && spec[1] == 'I' && spec[2] == 'G') {
+    if (strncasecmp(spec, "SIG", 3) == 0) {
         spec += 3;
     }
     for (size_t i = 0; i < sizeof(kSignalNames) / sizeof(kSignalNames[0]); ++i) {
@@ -6195,79 +6252,190 @@ static bool smallclueTimeoutParseDuration(const char *s, double *out) {
     return true;
 }
 
-/* Runs COMMAND in its own process group with a wall-clock time limit,
- * sending it a signal (default TERM) if it hasn't exited by then, and
- * escalating to KILL after --kill-after if it's still alive. Polls with
- * waitpid(WNOHANG) rather than relying on SIGALRM/itimers, matching the
- * simple portable style used elsewhere in this file (e.g. init's reap
- * loop) instead of adding signal-handler state. */
-static int smallclueTimeoutSignal(pid_t child, int sig) {
-#if defined(PSCAL_TARGET_IOS)
-    return vprocKillTree(child, sig);
-#else
-    return kill(-child, sig);
-#endif
-}
+typedef struct {
+    int signal;
+    double killAfter;
+    bool foreground;
+    bool preserveStatus;
+    bool verbose;
+    bool help;
+} SmallclueTimeoutOptions;
 
-#if defined(PSCAL_TARGET_IOS)
-static void smallclueTimeoutCancelled(void *child) {
-    smallclueTimeoutSignal(*(pid_t *)child, SIGKILL);
-}
-#endif
-
-static int smallclueTimeoutCommand(int argc, char **argv) {
-    int signalToSend = SIGTERM;
-    double killAfter = 0.0;
-    bool preserveStatus = false;
-
+/* Short options may share a word, a value may follow in the same word, and of a long option its beginning is
+ * enough: no two begin alike. Returns the index of what comes after the options, or -1 after a complaint. */
+static int smallclueTimeoutParseOptions(int argc, char **argv, SmallclueTimeoutOptions *options) {
+    static const char *const kLongOptions[] = { "foreground", "help", "kill-after", "preserve-status", "signal", "verbose" };
     int argi = 1;
-    for (; argi < argc; ++argi) {
+    for (; argi < argc && argv[argi][0] == '-' && argv[argi][1] != '\0'; ++argi) {
         const char *arg = argv[argi];
-        if (strcmp(arg, "--") == 0) {
-            argi++;
-            break;
+        const char *letters = arg + 1;
+        const char *given = NULL;
+        const bool isLong = arg[1] == '-';
+        if (isLong) {
+            const char *name = arg + 2;
+            const size_t length = strcspn(name, "=");
+            if (*name == '\0') {
+                return argi + 1;
+            }
+            if (name[length] == '=') {
+                given = name + length + 1;
+            }
+            letters = NULL;
+            for (size_t i = 0; length > 0 && i < sizeof(kLongOptions) / sizeof(kLongOptions[0]); ++i) {
+                if (strncmp(kLongOptions[i], name, length) == 0) {
+                    letters = kLongOptions[i];
+                }
+            }
         }
-        if (strcmp(arg, "-s") == 0 || strcmp(arg, "--signal") == 0) {
-            if (argi + 1 >= argc || !smallclueParseSignal(argv[argi + 1], &signalToSend)) {
-                fprintf(stderr, "timeout: invalid signal\n");
-                return 125;
+        for (; letters && *letters; ++letters) {
+            const char letter = *letters;
+            if (letter == 's' || letter == 'k') {
+                const char *value = given;
+                if (!value && !isLong && letters[1] != '\0') {
+                    value = letters + 1;
+                } else if (!value && argi + 1 < argc) {
+                    value = argv[++argi];
+                }
+                if (!value) {
+                    fprintf(stderr, "timeout: option '%s' needs a value\n", arg);
+                    return -1;
+                }
+                if (letter == 's' && !smallclueParseSignal(value, &options->signal)) {
+                    fprintf(stderr, "timeout: invalid signal '%s'\n", value);
+                    return -1;
+                }
+                if (letter == 'k' && !smallclueTimeoutParseDuration(value, &options->killAfter)) {
+                    fprintf(stderr, "timeout: invalid duration '%s'\n", value);
+                    return -1;
+                }
+                break;
             }
-            argi++;
-        } else if (strncmp(arg, "--signal=", 9) == 0) {
-            if (!smallclueParseSignal(arg + 9, &signalToSend)) {
-                fprintf(stderr, "timeout: invalid signal '%s'\n", arg + 9);
-                return 125;
+            if (letter == 'f' && !given) {
+                options->foreground = true;
+            } else if (letter == 'p' && !given) {
+                options->preserveStatus = true;
+            } else if (letter == 'v' && !given) {
+                options->verbose = true;
+            } else if (letter == 'h' && isLong && !given) {
+                options->help = true;
+            } else {
+                letters = NULL;
+                break;
             }
-        } else if (strncmp(arg, "-s", 2) == 0 && arg[2] != '\0') {
-            if (!smallclueParseSignal(arg + 2, &signalToSend)) {
-                fprintf(stderr, "timeout: invalid signal '%s'\n", arg + 2);
-                return 125;
+            if (isLong) {
+                break;
             }
-        } else if (strcmp(arg, "-k") == 0 || strcmp(arg, "--kill-after") == 0) {
-            if (argi + 1 >= argc || !smallclueTimeoutParseDuration(argv[argi + 1], &killAfter)) {
-                fprintf(stderr, "timeout: invalid duration\n");
-                return 125;
-            }
-            argi++;
-        } else if (strcmp(arg, "--help") == 0) {
-            fputs("usage: timeout [-k DURATION] [-s SIGNAL] [--preserve-status] "
-                  "DURATION COMMAND [ARG...]\n", stdout);
-            return 0;
-        } else if (strncmp(arg, "--kill-after=", 13) == 0) {
-            if (!smallclueTimeoutParseDuration(arg + 13, &killAfter)) {
-                fprintf(stderr, "timeout: invalid duration '%s'\n", arg + 13);
-                return 125;
-            }
-        } else if (strcmp(arg, "--preserve-status") == 0) {
-            preserveStatus = true;
-        } else if (arg[0] == '-' && arg[1] != '\0') {
+        }
+        if (!letters) {
             fprintf(stderr, "timeout: unknown option '%s'\n", arg);
-            return 125;
-        } else {
-            break;
+            return -1;
         }
     }
+    return argi;
+}
 
+/* In an app, and where a child is not a process of the host, timeout is no process of its own either. */
+#if !defined(PSCAL_TARGET_IOS) && !defined(SMALLCLUE_PLATFORM_SPAWN)
+#define SMALLCLUE_TIMEOUT_HAS_ITS_PROCESS 1
+#endif
+
+/* What comes for timeout itself goes on to the command, which may have a trap to run, and timeout waits as before. In an
+ * app a task takes its signals on its own thread, and several can be here at once. */
+static _Thread_local volatile sig_atomic_t tSmallclueTimeoutHeard;
+
+static void smallclueTimeoutHear(int sig) {
+    tSmallclueTimeoutHeard = sig;
+}
+
+static const int kSmallclueTimeoutPassesOn[] = { SIGHUP, SIGINT, SIGQUIT, SIGTERM };
+#define SMALLCLUE_TIMEOUT_PASSES_ON (sizeof(kSmallclueTimeoutPassesOn) / sizeof(kSmallclueTimeoutPassesOn[0]))
+
+typedef struct {
+    struct sigaction before[SMALLCLUE_TIMEOUT_PASSES_ON];
+    bool caught[SMALLCLUE_TIMEOUT_PASSES_ON];
+} SmallclueTimeoutSignals;
+
+/* After the spawn, so that the command has what timeout was given. What is ignored stays ignored. */
+static void smallclueTimeoutCatch(SmallclueTimeoutSignals *signals) {
+    tSmallclueTimeoutHeard = 0;
+    for (size_t i = 0; i < SMALLCLUE_TIMEOUT_PASSES_ON; ++i) {
+        struct sigaction action;
+        memset(&action, 0, sizeof(action));
+        action.sa_handler = smallclueTimeoutHear;
+        action.sa_flags = SA_RESTART;
+        sigemptyset(&action.sa_mask);
+        signals->caught[i] = sigaction(kSmallclueTimeoutPassesOn[i], NULL, &signals->before[i]) == 0 &&
+                             signals->before[i].sa_handler != SIG_IGN &&
+                             sigaction(kSmallclueTimeoutPassesOn[i], &action, NULL) == 0;
+    }
+}
+
+/* In an app the task can go on after timeout, as a subshell's does. */
+static void smallclueTimeoutLetGo(const SmallclueTimeoutSignals *signals) {
+    for (size_t i = 0; i < SMALLCLUE_TIMEOUT_PASSES_ON; ++i) {
+        if (signals->caught[i]) {
+            (void)sigaction(kSmallclueTimeoutPassesOn[i], &signals->before[i], NULL);
+        }
+    }
+}
+
+static int smallclueTimeoutSignalOnce(pid_t child, int sig, bool foreground) {
+#if defined(PSCAL_TARGET_IOS)
+    return foreground ? vprocKillShim(child, sig) : vprocKillTree(child, sig);
+#elif defined(SMALLCLUE_TIMEOUT_HAS_ITS_PROCESS)
+    /* The command itself is named too: it may have a group of its own by now. */
+    int rc = kill(child, sig);
+    if (!foreground) {
+        signal(sig, SIG_IGN);
+        (void)kill(0, sig);
+    }
+    return rc;
+#else
+    return kill(foreground ? child : -child, sig);
+#endif
+}
+
+/* A command that is stopped, for instance because it wanted to read the terminal, takes a signal only when it goes on. */
+static void smallclueTimeoutSignal(pid_t child, int sig, bool foreground) {
+    (void)smallclueTimeoutSignalOnce(child, sig, foreground);
+    if (sig != SIGKILL && sig != SIGCONT) {
+        (void)smallclueTimeoutSignalOnce(child, SIGCONT, foreground);
+    }
+}
+
+static void smallclueTimeoutTell(const SmallclueTimeoutOptions *options, int sig, const char *command) {
+    if (!options->verbose) {
+        return;
+    }
+    for (size_t i = 0; i < sizeof(kSignalNames) / sizeof(kSignalNames[0]); ++i) {
+        if (kSignalNames[i].value == sig) {
+            fprintf(stderr, "timeout: sending signal %s to command '%s'\n", kSignalNames[i].name, command);
+            return;
+        }
+    }
+    fprintf(stderr, "timeout: sending signal %d to command '%s'\n", sig, command);
+}
+
+#if defined(PSCAL_TARGET_IOS)
+/* A signal that can't be caught cancels timeout's thread, and the command must not outlive it. */
+static void smallclueTimeoutCancelled(void *child) {
+    smallclueTimeoutSignal(*(pid_t *)child, SIGKILL, false);
+}
+#endif
+
+/* Runs COMMAND with a wall-clock time limit, sending it a signal (default TERM) if it hasn't exited by then, and
+ * escalating to KILL after --kill-after if it's still alive. Polls with waitpid(WNOHANG) rather than relying on
+ * SIGALRM/itimers, matching the simple portable style used elsewhere in this file (e.g. init's reap loop). */
+static int smallclueTimeoutCommand(int argc, char **argv) {
+    SmallclueTimeoutOptions options = { .signal = SIGTERM };
+    int argi = smallclueTimeoutParseOptions(argc, argv, &options);
+    if (argi < 0) {
+        return 125;
+    }
+    if (options.help) {
+        fputs("usage: timeout [-fpv] [-k DURATION] [-s SIGNAL] DURATION COMMAND [ARG...]\n", stdout);
+        return 0;
+    }
     if (argi >= argc) {
         fprintf(stderr, "timeout: missing duration\n");
         return 125;
@@ -6290,34 +6458,54 @@ static int smallclueTimeoutCommand(int argc, char **argv) {
      * Ctrl-C reaches it. A group of its own would not reach any further here, because what
      * a shell runs has groups of its own anyway, so the signal goes down the task tree. */
     SmallclueSpawnRequest timeoutRequest = { &timeoutAttempt, 1, 0 };
+#elif defined(SMALLCLUE_TIMEOUT_HAS_ITS_PROCESS)
+    /* The group is timeout's, and the command is in it. An interactive shell has made it already, and given it the
+     * terminal, which a group of the command's own could not read. */
+    if (!options.foreground) {
+        (void)setpgid(0, 0);
+    }
+    SmallclueSpawnRequest timeoutRequest = { &timeoutAttempt, 1, 0 };
 #else
-    SmallclueSpawnRequest timeoutRequest = { &timeoutAttempt, 1, 1 };
+    SmallclueSpawnRequest timeoutRequest = { &timeoutAttempt, 1, !options.foreground };
 #endif
     pid_t pid = smallclueSpawn(&timeoutRequest);
     if (pid < 0) {
         int spawnError = errno;
         fprintf(stderr, "timeout: %s: %s\n", cmdArgv[0], strerror(spawnError));
-        /* A fork that fails is timeout's own failure. In the app the spawn also looks the
-         * command up, which a host's child reports with these statuses from its exec. */
-#if defined(PSCAL_TARGET_IOS)
-        return spawnError == ENOENT ? 127 : 126;
-#else
-        return 125;
-#endif
+        /* The spawn looks the command up, or tells what its exec said. Without room for one it is timeout's own failure. */
+        switch (spawnError) {
+            case ENOENT:
+                return 127;
+            case EAGAIN:
+            case ENOMEM:
+            case EMFILE:
+            case ENFILE:
+                return 125;
+            default:
+                return 126;
+        }
     }
-#if !defined(PSCAL_TARGET_IOS)
-    setpgid(pid, pid);
+    SmallclueTimeoutSignals signals;
+    smallclueTimeoutCatch(&signals);
+#if defined(SMALLCLUE_TIMEOUT_HAS_ITS_PROCESS)
+    signal(SIGTTIN, SIG_IGN);
+    signal(SIGTTOU, SIG_IGN);
+#elif !defined(PSCAL_TARGET_IOS)
+    if (!options.foreground) {
+        setpgid(pid, pid);
+    }
 #endif
 
     struct timespec start;
     clock_gettime(CLOCK_MONOTONIC, &start);
     bool timedOut = false;
+    bool signalSent = false;
     bool killSent = false;
     struct timespec signalSentAt = {0, 0};
     int status = 0;
     int waitError = 0;
 #if defined(PSCAL_TARGET_IOS)
-    /* A kill cancels this thread, and the command must not outlive it. */
+    int killedBy = 0;
     pthread_cleanup_push(smallclueTimeoutCancelled, &pid);
 #endif
     for (;;) {
@@ -6331,41 +6519,71 @@ static int smallclueTimeoutCommand(int argc, char **argv) {
         clock_gettime(CLOCK_MONOTONIC, &now);
         double elapsed = (double)(now.tv_sec - start.tv_sec) +
                           (double)(now.tv_nsec - start.tv_nsec) / 1e9;
-        /* A duration of 0 means no limit. */
-        if (!timedOut && duration > 0.0 && elapsed >= duration) {
-            smallclueTimeoutSignal(pid, signalToSend);
-            timedOut = true;
-            signalSentAt = now;
-        } else if (timedOut && killAfter > 0.0 && !killSent) {
+#if defined(PSCAL_TARGET_IOS)
+        /* Neither of the waits here is a place where a handler runs, and on a thread that is the shell's own a kill
+         * cancels nothing. */
+        vprocDeliverSignalsHere();
+        killedBy = vprocCurrentDyingSignal();
+        if (killedBy != 0) {
+            smallclueTimeoutCancelled(&pid);
+            break;
+        }
+#endif
+        int sig = tSmallclueTimeoutHeard;
+        tSmallclueTimeoutHeard = 0;
+        bool send = sig != 0;
+        if (!send && !timedOut && duration > 0.0 && elapsed >= duration) {
+            /* A duration of 0 means no limit, and signal 0 sends nothing. */
+            sig = options.signal;
+            send = timedOut = true;
+        } else if (!send && signalSent && !killSent && options.killAfter > 0.0) {
             double sinceSignal = (double)(now.tv_sec - signalSentAt.tv_sec) +
                                    (double)(now.tv_nsec - signalSentAt.tv_nsec) / 1e9;
-            if (sinceSignal >= killAfter) {
-                smallclueTimeoutSignal(pid, SIGKILL);
-                killSent = true;
+            if (sinceSignal >= options.killAfter) {
+                sig = SIGKILL;
+                send = timedOut = killSent = true;
+            }
+        }
+        if (send) {
+            smallclueTimeoutTell(&options, sig, cmdArgv[0]);
+            smallclueTimeoutSignal(pid, sig, options.foreground);
+            if (!signalSent) {
+                signalSent = true;
+                signalSentAt = now;
             }
         }
         struct timespec pollInterval = {0, 20 * 1000 * 1000};
         nanosleep(&pollInterval, NULL);
     }
+    smallclueTimeoutLetGo(&signals);
 #if defined(PSCAL_TARGET_IOS)
     pthread_cleanup_pop(0);
+    if (killedBy != 0) {
+        return 128 + killedBy;
+    }
 #endif
     if (waitError != 0) {
         fprintf(stderr, "timeout: waitpid: %s\n", strerror(waitError));
         return 125;
     }
 
-    if (timedOut) {
-        if (preserveStatus) {
-            if (WIFEXITED(status)) return WEXITSTATUS(status);
-            if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
-            return 1;
-        }
+    /* A command that had to be killed is told from one that went when it was asked to. */
+    const bool wasKilled = WIFSIGNALED(status) && WTERMSIG(status) == SIGKILL;
+    if (timedOut && !options.preserveStatus && !wasKilled) {
         return 124;
     }
     if (WIFEXITED(status)) return WEXITSTATUS(status);
-    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
-    return 1;
+    if (!WIFSIGNALED(status)) return 1;
+#if defined(SMALLCLUE_TIMEOUT_HAS_ITS_PROCESS)
+    if (!timedOut) {
+        /* It ends by the command's signal: a shell stops its loop at Ctrl-C only if the command died of that. */
+        const struct rlimit no_core = {0, 0};
+        (void)setrlimit(RLIMIT_CORE, &no_core);
+        signal(WTERMSIG(status), SIG_DFL);
+        (void)raise(WTERMSIG(status));
+    }
+#endif
+    return 128 + WTERMSIG(status);
 }
 
 static FILE *smallclueOpenTempFile(const char *tag) {
@@ -19081,26 +19299,10 @@ static const char *smallclueExecProgramName(const char *path) {
     return path;
 }
 
-static bool smallclueExecCanRun(const char *path) {
-    return smallclueAppCanRun(smallclueExecProgramName(path));
-}
-
-static int smallclueExecRun(int argc, char **argv) {
-    const char *name = smallclueExecProgramName(argv[0]);
-    if (name != argv[0]) {
-        char *original = argv[0];
-        argv[0] = (char *)name;
-        int status = smallclueAppChildMain(argc, argv);
-        argv[0] = original;
-        return status;
-    }
-    return smallclueAppChildMain(argc, argv);
-}
-
 void smallclueAppSetCommandRunner(int (*runner)(int argc, char **argv)) {
     gAppCommandRunner = runner;
     /* exec is the kernel's, and this is how it starts a program: as a call. */
-    vprocSetExecHooks(smallclueExecCanRun, smallclueExecRun);
+    vprocSetExecHooks(smallclueAppCanRun, smallclueAppChildMain);
 }
 
 static bool smallclueAppIsFrontend(const char *name) {
@@ -19115,7 +19317,9 @@ static bool smallclueAppIsFrontend(const char *name) {
     return false;
 }
 
+/* NAME as exec or a command that starts another one is given it: `env /bin/sh`, `xargs /usr/bin/awk`. */
 bool smallclueAppCanRun(const char *name) {
+    name = smallclueExecProgramName(name);
     if (smallclueFindApplet(name) || smallclueAppIsFrontend(name)) {
         return true;
     }
@@ -19125,11 +19329,25 @@ bool smallclueAppCanRun(const char *name) {
 
 int smallclueAppChildMain(int argc, char **argv) {
     int status = 127;
-    if (smallclueAppRunInProcess(argc, argv, &status)) {
-        return status;
+    const char *name = smallclueExecProgramName(argv[0]);
+    char **named = NULL;
+    if (name != argv[0]) {
+        /* A list of its own: a kill can end this thread in the program, and whoever made the words frees them. */
+        named = (char **)malloc((size_t)(argc + 1) * sizeof(char *));
+        if (!named) {
+            return 126;
+        }
+        memcpy(named, argv, (size_t)argc * sizeof(char *));
+        named[0] = (char *)name;
+        named[argc] = NULL;
+        argv = named;
     }
     /* A frontend or a script: the shell is what knows how to run those. */
-    return gAppCommandRunner ? gAppCommandRunner(argc, argv) : status;
+    if (!smallclueAppRunInProcess(argc, argv, &status) && gAppCommandRunner) {
+        status = gAppCommandRunner(argc, argv);
+    }
+    free(named);
+    return status;
 }
 #endif
 

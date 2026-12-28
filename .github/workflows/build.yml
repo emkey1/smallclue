@@ -59,3 +59,6 @@ jobs:
         run: |
           ./build/smallclue rsync --version
           ./build/smallclue ls --help || true
+
+      - name: Test timeout
+        run: ./test_timeout.sh ./build/smallclue

@@ -115,7 +115,7 @@ Functionally similar to BusyBox, `SmallCLUE` combines many common tools (like `l
 * **script**: Record terminal output to a file.
 * **watch**: Execute a program periodically, showing output fullscreen.
 * **time**: Measure command runtime (times external binaries, not just built-in applets, on Linux).
-* **timeout**: Run a command with a time limit (`-s SIGNAL`, `-k DURATION`, `--preserve-status`).
+* **timeout**: Run a command with a time limit (`-s SIGNAL`, `-k DURATION`, `-p`, `-f`, `-v`, and their long names).
 * **nohup**: Run a command immune to hangups.
 * **git**: Built-in libgit2-backed git applet (currently supports: `init`, `clone` (including `--depth` shallow clones and `--recurse-submodules`), `submodule` (`init`/`update`/`status`/`sync`/`foreach`), `remote`, `fetch`, `ls-remote`, `pull`, `push`, `add`, `rm`, `mv`, `clean`, `commit`, `reset`, `restore`, `checkout`, `switch`, `config` (`--get`, `--get-all`, `--list`, set, `--add`, `--replace-all`, `--unset`, `--unset-all`), `symbolic-ref`, `rev-parse`, `rev-list`, `reflog`, `show-ref`, `ls-files`, `ls-tree`, `cat-file`, `status`, `branch` (list/create/delete/rename/copy/set-upstream/unset-upstream), `tag` (list/create/delete), `diff`, `log` (including `--graph` and `-p`/`--patch`), `show`, `merge`, `merge-base`, `rebase`, `stash`, `cherry-pick`, `cherry`, `revert`, `blame`, and `describe`). Credentialed transports (HTTPS token / SSH key auth) are supported via a credentials callback.
 * **type**: Describe command names.
