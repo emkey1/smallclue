@@ -49,6 +49,11 @@ check "-k after a signal that is ignored" 137 "$(status -k 0.3 0.3 sh -c 'trap "
 check "-v" "timeout: sending signal TERM to command 'sleep'" "$(status -v 0.3 sleep 5 > /dev/null; cat said)"
 check "died by itself" 137 "$(status 5 sh -c 'kill -9 $$')"
 check "stopped" 124 "$(status 0.5 sh -c 'kill -STOP $$; echo went on')"
+# What a script starts with & ignores INT. The time limit counts all the same, and what else is ignored stays so.
+check "its time is up, by a signal that is ignored" 124 "$(trap '' TERM; status 0.3 sleep 5)"
+check "-ps INT where that is ignored" 130 "$(trap '' INT; status -ps INT 0.3 sleep 5)"
+check "-ps USR1 where that is ignored" "$((128 + $(kill -l USR1)))" "$(trap '' USR1; status -ps USR1 0.3 sleep 5)"
+check "ignored for the command too" 7 "$(trap '' HUP; status 5 sh -c 'kill -HUP $$; exit 7')"
 check "no such command" 127 "$(status 1 ./no-such-command)"
 echo text > plain; chmod 644 plain
 check "not a program" 126 "$(status 1 ./plain)"
@@ -71,6 +76,30 @@ for signal in TERM HUP; do
     kill "-$signal" $!; wait $!
     check "$signal goes on to the command" "3 cleaned" "$? $(cat cleans)"
 done
+# It may come when the command runs, and timeout has only just started it. Here a library holds timeout up at that point.
+if [ "$(uname)" = Darwin ]; then
+    cat > late.c <<'END'
+#include <fcntl.h>
+#include <unistd.h>
+
+static pid_t lateFork(void) {
+    const pid_t pid = fork();
+    if (pid > 0) {
+        close(open("held", O_WRONLY | O_CREAT, 0600));
+        usleep(900000); /* or until a handler has run */
+    }
+    return pid;
+}
+__attribute__((used, section("__DATA,__interpose"))) static const struct { const void *now, *before; } instead = {
+    (const void *)lateFork, (const void *)fork};
+END
+    cc -dynamiclib -o late.dylib late.c || exit 1
+    : > up; : > cleans
+    DYLD_INSERT_LIBRARIES="$WORK/late.dylib" "$CLUE" timeout 60 sh cleans.sh &
+    await up
+    kill $!; wait $!
+    check "a signal as the command begins" "3 cleaned held" "$? $(cat cleans) $(ls held)"
+fi
 "$CLUE" timeout 60 sh -c 'while :; do sleep 0.1; echo >> beats3; done' &
 await beats3
 { kill $!; wait $!; } 2> /dev/null

@@ -6352,30 +6352,34 @@ static const int kSmallclueTimeoutPassesOn[] = { SIGHUP, SIGINT, SIGQUIT, SIGTER
 #define SMALLCLUE_TIMEOUT_PASSES_ON (sizeof(kSmallclueTimeoutPassesOn) / sizeof(kSmallclueTimeoutPassesOn[0]))
 
 typedef struct {
-    struct sigaction before[SMALLCLUE_TIMEOUT_PASSES_ON];
-    bool caught[SMALLCLUE_TIMEOUT_PASSES_ON];
+    int signal[SMALLCLUE_TIMEOUT_PASSES_ON + 1];
+    struct sigaction before[SMALLCLUE_TIMEOUT_PASSES_ON + 1];
+    bool caught[SMALLCLUE_TIMEOUT_PASSES_ON + 1];
 } SmallclueTimeoutSignals;
 
-/* After the spawn, so that the command has what timeout was given. What is ignored stays ignored. */
-static void smallclueTimeoutCatch(SmallclueTimeoutSignals *signals) {
+/* What is ignored stays ignored, for the command too, but not `limit`, by which the command ends when its time is up.
+ * An exec gives what is caught its default action again. */
+static void smallclueTimeoutCatch(SmallclueTimeoutSignals *signals, int limit) {
     tSmallclueTimeoutHeard = 0;
-    for (size_t i = 0; i < SMALLCLUE_TIMEOUT_PASSES_ON; ++i) {
+    for (size_t i = 0; i <= SMALLCLUE_TIMEOUT_PASSES_ON; ++i) {
+        const int sig = i < SMALLCLUE_TIMEOUT_PASSES_ON ? kSmallclueTimeoutPassesOn[i] : limit;
         struct sigaction action;
         memset(&action, 0, sizeof(action));
         action.sa_handler = smallclueTimeoutHear;
         action.sa_flags = SA_RESTART;
         sigemptyset(&action.sa_mask);
-        signals->caught[i] = sigaction(kSmallclueTimeoutPassesOn[i], NULL, &signals->before[i]) == 0 &&
-                             signals->before[i].sa_handler != SIG_IGN &&
-                             sigaction(kSmallclueTimeoutPassesOn[i], &action, NULL) == 0;
+        signals->signal[i] = sig;
+        signals->caught[i] = sigaction(sig, NULL, &signals->before[i]) == 0 &&
+                             (sig == limit || signals->before[i].sa_handler != SIG_IGN) &&
+                             sigaction(sig, &action, NULL) == 0;
     }
 }
 
-/* In an app the task can go on after timeout, as a subshell's does. */
+/* In an app the task can go on after timeout, as a subshell's does. The last comes first: it may be one of the others. */
 static void smallclueTimeoutLetGo(const SmallclueTimeoutSignals *signals) {
-    for (size_t i = 0; i < SMALLCLUE_TIMEOUT_PASSES_ON; ++i) {
+    for (size_t i = SMALLCLUE_TIMEOUT_PASSES_ON + 1; i-- > 0;) {
         if (signals->caught[i]) {
-            (void)sigaction(kSmallclueTimeoutPassesOn[i], &signals->before[i], NULL);
+            (void)sigaction(signals->signal[i], &signals->before[i], NULL);
         }
     }
 }
@@ -6469,9 +6473,14 @@ static int smallclueTimeoutCommand(int argc, char **argv) {
 #else
     SmallclueSpawnRequest timeoutRequest = { &timeoutAttempt, 1, !options.foreground };
 #endif
+    /* Before the start: a signal may come when the command runs already, and has said so, and timeout has not got
+     * any further. */
+    SmallclueTimeoutSignals signals;
+    smallclueTimeoutCatch(&signals, options.signal);
     pid_t pid = smallclueSpawn(&timeoutRequest);
     if (pid < 0) {
         int spawnError = errno;
+        smallclueTimeoutLetGo(&signals);
         fprintf(stderr, "timeout: %s: %s\n", cmdArgv[0], strerror(spawnError));
         /* The spawn looks the command up, or tells what its exec said. Without room for one it is timeout's own failure. */
         switch (spawnError) {
@@ -6486,8 +6495,6 @@ static int smallclueTimeoutCommand(int argc, char **argv) {
                 return 126;
         }
     }
-    SmallclueTimeoutSignals signals;
-    smallclueTimeoutCatch(&signals);
 #if defined(SMALLCLUE_TIMEOUT_HAS_ITS_PROCESS)
     signal(SIGTTIN, SIG_IGN);
     signal(SIGTTOU, SIG_IGN);
