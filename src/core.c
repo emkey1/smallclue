@@ -3983,7 +3983,8 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
              "  -f / --fail-with-body (error status fails), -s (silent), -S (errors anyway)\n"
              "  -w FORMAT (%{http_code} %{url_effective} %{content_type} %{size_download}\n"
              "  %{time_total} %{num_redirects} %{http_version}), -D FILE (headers)\n"
-             "  -X METHOD, -H HEADER, -d DATA (@FILE; --data-raw, --data-binary), -G\n"
+             "  -X METHOD, -H HEADER, -d DATA (@FILE; --data-raw, --data-binary,\n"
+             "                       --data-urlencode), -G\n"
              "  -A AGENT, -e REFERER, -u USER:PASS, -k, --cacert FILE, -m SECS, --connect-timeout SECS\n"
              "  --retry N. Short options bundle (-fsSL). Exit status is curl's code"},
     {"cut", "cut -f LIST [-d DELIM] [-s] [FILE...]\n"
@@ -18171,9 +18172,11 @@ static int smallclueMarkdownCommand(int argc, char **argv) {
 /* curl. Options as curl spells them, short ones bundled (-fsSL) and long ones
  * with or without "=": -o/-O, -L, -I, -i, -f, --fail-with-body, -s, -S, -w,
  * -D, -A, -e, -m, --connect-timeout, -X, -H, -d (and --data-raw,
- * --data-binary, --data-ascii, with @FILE), -G, -u, -k, --retry, --url.
+ * --data-binary, --data-ascii, --data-urlencode, with @FILE), -G, -u, -k,
+ * --retry, --url.
  * Accepted and quiet: --compressed, -#, --progress-bar, -v (no trace),
- * --http1.1, --http2, --create-dirs, -N. Exit status is curl's own code. */
+ * --http1.1, --http2, --create-dirs, --proto LIST, -N. Exit status is curl's
+ * own code. */
 static bool smallclueCurlAppend(char **buf, size_t *len, const char *add, size_t addLen, char sep) {
     size_t sepLen = (*len > 0 && sep) ? 1 : 0;
     char *grown = (char *)realloc(*buf, *len + sepLen + addLen + 1);
@@ -18226,6 +18229,50 @@ static char *smallclueCurlDataValue(const char *value, bool binary, bool raw, si
     return buf;
 }
 
+/* --data-urlencode: "content", "=content", "name=content", "@file" or
+ * "name@file". The name goes as it is and what follows it is encoded, a space
+ * as "+", as curl does. */
+static char *smallclueCurlUrlencodeValue(const char *value, size_t *lenOut) {
+    const char *sep = strpbrk(value, "=@");
+    size_t nameLen = sep ? (size_t)(sep - value) : 0;
+    size_t contentLen = 0;
+    char *content = sep && *sep == '@'
+        ? smallclueCurlDataValue(sep, true, false, &contentLen)
+        : smallclueCurlDataValue(sep ? sep + 1 : value, true, true, &contentLen);
+    if (!content) {
+        return NULL;
+    }
+    char *out = (char *)malloc(nameLen + 1 + contentLen * 3 + 1);
+    if (!out) {
+        free(content);
+        return NULL;
+    }
+    size_t len = 0;
+    if (nameLen > 0) {
+        memcpy(out, value, nameLen);
+        len = nameLen;
+        out[len++] = '=';
+    }
+    for (size_t i = 0; i < contentLen; i++) {
+        static const char hex[] = "0123456789ABCDEF";
+        unsigned char c = (unsigned char)content[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+            c == '-' || c == '.' || c == '_' || c == '~') {
+            out[len++] = (char)c;
+        } else if (c == ' ') {
+            out[len++] = '+';
+        } else {
+            out[len++] = '%';
+            out[len++] = hex[c >> 4];
+            out[len++] = hex[c & 15];
+        }
+    }
+    out[len] = '\0';
+    free(content);
+    *lenOut = len;
+    return out;
+}
+
 static int smallclueCurlCommand(int argc, char **argv) {
     const char *output_path = NULL;
     int use_remote_name = 0;
@@ -18268,8 +18315,8 @@ static int smallclueCurlCommand(int argc, char **argv) {
             const char *value = eq ? eq + 1 : NULL;
             static const char *const takesValue[] = {
                 "output", "request", "header", "data", "data-raw", "data-binary",
-                "data-ascii", "user", "user-agent", "referer", "write-out",
-                "dump-header", "max-time", "connect-timeout", "retry", "url",
+                "data-ascii", "data-urlencode", "user", "user-agent", "referer",
+                "write-out", "proto", "dump-header", "max-time", "connect-timeout", "retry", "url",
                 "retry-delay", "retry-max-time", "max-redirs", "cacert", NULL
             };
             bool needs = false;
@@ -18314,11 +18361,15 @@ static int smallclueCurlCommand(int argc, char **argv) {
             else if (!strcmp(name, "retry")) retries = atoi(value);
             else if (!strcmp(name, "url")) { if (urlCount < 64) urls[urlCount++] = value; }
             else if (!strcmp(name, "header")) goto add_header_long;
-            else if (!strncmp(name, "data", 4)) {
+            else if (!strcmp(name, "data") || !strcmp(name, "data-ascii") ||
+                     !strcmp(name, "data-binary") || !strcmp(name, "data-raw") ||
+                     !strcmp(name, "data-urlencode")) {
                 bool binary = !strcmp(name, "data-binary");
                 bool raw = !strcmp(name, "data-raw");
                 size_t len = 0;
-                char *v = smallclueCurlDataValue(value, binary, raw, &len);
+                char *v = !strcmp(name, "data-urlencode")
+                    ? smallclueCurlUrlencodeValue(value, &len)
+                    : smallclueCurlDataValue(value, binary, raw, &len);
                 if (!v) CURL_FAIL(26);
                 bool ok = smallclueCurlAppend(&postData, &postDataLen, v, len, '&');
                 free(v);
