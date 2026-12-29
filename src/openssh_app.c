@@ -1,4 +1,5 @@
 #include "openssh_app.h"
+#include "checksum_app.h"
 #include "gnu_util.h"
 
 #include <stdio.h>
@@ -1115,6 +1116,7 @@ static int smallclueInvokeOpensshEntry(const char *label, int (*entry)(int, char
         fprintf(stderr, "%s: command unavailable\n", label ? label : "ssh");
         return 127;
     }
+    smallclueStartCrypto();
 #if defined(PSCAL_TARGET_IOS)
     bool mirror_debug = false;
     const char *tool_debug = getenv("PSCALI_TOOL_DEBUG");

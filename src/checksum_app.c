@@ -16,7 +16,23 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
+
+#if defined(PSCAL_TARGET_IOS)
+#include "ios/vproc.h"
+#endif
+
+/* The first use of libcrypto in a process reads its settings and, where it is a shared library, loads it once more to keep it
+ * from being unloaded. In the apps a kill that acts in the loader ends the whole of them (see vprocDlopenShim), so it waits.
+ * What is asked for is what OpenSSH asks for: with nothing to do the call returns at once and starts nothing. */
+void smallclueStartCrypto(void) {
+#if defined(PSCAL_TARGET_IOS)
+    int kills = vprocKillsWait();
+    OPENSSL_init_crypto(OPENSSL_INIT_ADD_ALL_CIPHERS | OPENSSL_INIT_ADD_ALL_DIGESTS | OPENSSL_INIT_LOAD_CONFIG, NULL);
+    vprocKillsAct(kills);
+#endif
+}
 
 typedef enum { CHECKSUM_MD5, CHECKSUM_SHA1, CHECKSUM_SHA256 } ChecksumAlgo;
 
@@ -39,6 +55,7 @@ static const char *smallclueChecksumName(ChecksumAlgo algo) {
 }
 
 static bool smallclueChecksumDigestStream(FILE *fp, ChecksumAlgo algo, unsigned char *digest, unsigned int *digestLen) {
+    smallclueStartCrypto();
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
     if (!ctx) return false;
     bool ok = EVP_DigestInit_ex(ctx, smallclueChecksumMd(algo), NULL) == 1;

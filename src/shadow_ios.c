@@ -7,6 +7,7 @@
 #if defined(PSCAL_TARGET_IOS) && !defined(__linux__)
 
 #include "ios_shadow.h"
+#include "checksum_app.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -150,6 +151,7 @@ char *smallclueCryptSha512(const char *key, const char *setting) {
     }
     size_t key_len = strlen(key);
 
+    smallclueStartCrypto();
     EVP_MD_CTX *ctx = EVP_MD_CTX_new();
     EVP_MD_CTX *alt = EVP_MD_CTX_new();
     unsigned char a_result[64];
