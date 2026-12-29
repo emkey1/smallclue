@@ -69,7 +69,10 @@ echo up > up
 i=0; while [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
 echo went on >> cleans
 END
-for signal in TERM HUP; do
+# Under nohup HUP is ignored here and in all that this starts, and a shell can't change that.
+signals="TERM HUP"
+[ -z "$(sh -c 'kill -HUP $$; echo ignored' 2> /dev/null)" ] || signals=TERM
+for signal in $signals; do
     : > up; : > cleans
     "$CLUE" timeout 60 sh cleans.sh &
     await up
