@@ -2981,6 +2981,48 @@ static void sudoExpandPrompt(char *out, size_t size, const char *format, const c
     out[n] = '\0';
 }
 
+/* AOK-Workstation's native root has no distribution of its own: what apt installs
+ * lives in its companion filesystem, which root names in /etc/aok-companion-root,
+ * and a login shell's PATH ends in that filesystem's bin directories. The PATH sudo
+ * sets ends in them too, or `sudo podman` is "No such file or directory" for a
+ * program that runs by name without sudo. The name is one path component, and the
+ * file counts only when it is root's and no one else can write it. Nowhere else is
+ * there such a file. */
+static void sudoAppendCompanionPath(void) {
+    int fd = open("/etc/aok-companion-root", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    struct stat st;
+    FILE *file = fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
+        (st.st_mode & 022) == 0 ? fdopen(fd, "r") : NULL;
+    if (!file) {
+        close(fd);
+        return;
+    }
+    char line[256];
+    char name[256] = "";
+    while (fgets(line, sizeof(line), file)) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (line[0] == '\0' || line[0] == '#')
+            continue;
+        snprintf(name, sizeof(name), "%s", line);
+        break;
+    }
+    fclose(file);
+    if (name[0] == '\0' || strpbrk(name, "/:") || !strcmp(name, ".") || !strcmp(name, ".."))
+        return;
+    static const char *const dirs[] = {
+        "usr/local/sbin", "usr/local/bin", "usr/sbin", "usr/bin", "sbin", "bin",
+    };
+    const char *base = getenv("PATH");
+    char path[4096];
+    size_t len = (size_t) snprintf(path, sizeof(path), "%s", base ? base : "");
+    for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]) && len < sizeof(path); d++)
+        len += (size_t) snprintf(path + len, sizeof(path) - len, ":/AOK/roots/%s/%s", name, dirs[d]);
+    if (len < sizeof(path))
+        setenv("PATH", path, 1);
+}
+
 static int smallclueSudoCommand(int argc, char **argv) {
     const char *usage = "usage: sudo [-u user] [-n] [-S] [-p prompt] [--] command [args...]\n"
                         "       sudo -l\n";
@@ -2999,6 +3041,7 @@ static int smallclueSudoCommand(int argc, char **argv) {
     unsetenv("ENV");
     unsetenv("BASH_ENV");
     setenv("PATH", "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", 1);
+    sudoAppendCompanionPath();
 
     int i = 1;
     for (; i < argc; i++) {
