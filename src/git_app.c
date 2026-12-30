@@ -6,21 +6,26 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <fnmatch.h>
 #include <limits.h>
 #include <pwd.h>
 #include <regex.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
+#include <termios.h>
 #include <time.h>
 #include <unistd.h>
 
 #if defined(PSCAL_HAS_LIBGIT2)
 #include <git2.h>
+#include <git2/sys/config.h>
+#include <git2/sys/errors.h>
 
 /*
  * Credentials callback shared by every clone/fetch/push call site.
@@ -42,7 +47,8 @@
  *      auth is no worse than the total block this replaces.
  *   2. HTTPS/plain userpass: GIT_USERNAME/GIT_PASSWORD env vars if both are
  *      set; otherwise GIT_TOKEN alone (GitHub/GitLab/Bitbucket all accept a
- *      personal access token as the password with an arbitrary username).
+ *      personal access token as the password with an arbitrary username);
+ *      otherwise the terminal is asked, as git asks it.
  *   3. GIT_CREDENTIAL_DEFAULT (NTLM/Negotiate) as a last resort.
  * Returns GIT_PASSTHROUGH (positive) when nothing applicable is configured,
  * which per the git_credential_acquire_cb contract makes libgit2 behave as
@@ -91,10 +97,185 @@ static bool smallclueGitTryDefaultKeyFile(git_credential **out, const char *user
     return false;
 }
 
+/* What was typed for one server, for the rest of the command: a push can connect more than once.
+ * Several programs share a process, so each thread has its own. */
+typedef struct SmallclueGitTypedCredentials {
+    char server[512];   /* scheme://host:port */
+    char username[256];
+    char password[1024];
+    bool presented;     /* on this connection: asked for again means refused */
+} SmallclueGitTypedCredentials;
+
+static _Thread_local SmallclueGitTypedCredentials tGitTyped;
+
+static void smallclueGitForgetTypedCredentials(void) {
+    volatile unsigned char *p = (volatile unsigned char *)&tGitTyped;
+    for (size_t i = 0; i < sizeof(tGitTyped); ++i) {
+        p[i] = 0;
+    }
+}
+
+/* A URL up to its path, without a user name or password: what git names a server by. */
+static bool smallclueGitUrlServer(const char *url, char *out, size_t out_sz) {
+    const char *scheme_end = url ? strstr(url, "://") : NULL;
+    if (!scheme_end) {
+        return false;
+    }
+    const char *host = scheme_end + 3;
+    const char *end = host + strcspn(host, "/?#");
+    for (const char *p = host; p < end; ++p) {
+        if (*p == '@') {
+            host = p + 1;
+        }
+    }
+    int n = snprintf(out, out_sz, "%.*s://%.*s", (int)(scheme_end - url), url, (int)(end - host), host);
+    return n > 0 && (size_t)n < out_sz;
+}
+
+/* One line from the terminal, not from standard input, which may be a pipe. Without echo the
+ * keys are read one at a time and the interrupt key is ours to act on, so that the echo is back
+ * before the signal ends the program. Returns 0, or an errno. */
+static int smallclueGitAskTerminal(const char *prompt, bool echo, char *buf, size_t size) {
+    int fd = open("/dev/tty", O_RDWR | O_NOCTTY | O_CLOEXEC);
+    if (fd < 0) {
+        return errno ? errno : ENXIO;
+    }
+    struct termios saved;
+    if (tcgetattr(fd, &saved) != 0) {
+        int err = errno;
+        close(fd);
+        return err ? err : ENOTTY;
+    }
+    if (!echo) {
+        struct termios quiet = saved;
+        quiet.c_lflag &= ~(tcflag_t)(ECHO | ECHOE | ECHOK | ECHONL | ICANON | ISIG | IEXTEN);
+        quiet.c_cc[VMIN] = 1;
+        quiet.c_cc[VTIME] = 0;
+        if (tcsetattr(fd, TCSAFLUSH, &quiet) != 0) {
+            int err = errno;
+            close(fd);
+            return err ? err : ENOTTY;
+        }
+    }
+    fflush(stdout);
+    fflush(stderr);
+    (void)!write(fd, prompt, strlen(prompt));
+
+    size_t len = 0;
+    int err = 0;
+    int sig = 0;
+    while (true) {
+        unsigned char c;
+        ssize_t n = read(fd, &c, 1);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            err = n < 0 ? errno : ENXIO;
+            break;
+        }
+        if (c == '\n' || c == '\r') {
+            break;
+        }
+        if (!echo) {
+            if (c == saved.c_cc[VINTR] || c == saved.c_cc[VQUIT]) {
+                sig = c == saved.c_cc[VINTR] ? SIGINT : SIGQUIT;
+                err = EINTR;
+                break;
+            }
+            if (c == saved.c_cc[VEOF]) {
+                if (len == 0) {
+                    err = ENXIO;
+                }
+                break;
+            }
+            if (c == saved.c_cc[VERASE] || c == '\b' || c == 0x7f) {
+                while (len > 0 && ((unsigned char)buf[--len] & 0xc0) == 0x80) {
+                }
+                continue;
+            }
+            if (c == saved.c_cc[VKILL]) {
+                len = 0;
+                continue;
+            }
+        }
+        if (len + 1 >= size) {
+            err = E2BIG;
+            break;
+        }
+        buf[len++] = (char)c;
+    }
+    buf[len] = '\0';
+    if (!echo) {
+        (void)tcsetattr(fd, TCSAFLUSH, &saved);
+        (void)!write(fd, "\n", 1);
+    } else if (err == E2BIG) {
+        (void)tcflush(fd, TCIFLUSH);
+    }
+    close(fd);
+    if (sig) {
+        raise(sig);
+    }
+    return err;
+}
+
+static int smallclueGitAskFailed(const char *what, const char *where, int err) {
+    char message[1024];
+    snprintf(message, sizeof(message), "could not read %s for '%s': %s", what, where,
+             err ? strerror(err) : "terminal prompts disabled");
+    git_error_set_str(GIT_ERROR_HTTP, message);
+    return GIT_EAUTH;
+}
+
+/* git's own questions, "Username for 'https://host': " and "Password for 'https://user@host': ". */
+static int smallclueGitAskCredentials(git_credential **out, const char *server, const char *username) {
+    const char *allowed = getenv("GIT_TERMINAL_PROMPT");
+    bool may_ask = !allowed || (strcmp(allowed, "0") != 0 && strcasecmp(allowed, "false") != 0 &&
+                                strcasecmp(allowed, "no") != 0 && strcasecmp(allowed, "off") != 0);
+    char prompt[2048];
+
+    smallclueGitForgetTypedCredentials();
+    snprintf(tGitTyped.server, sizeof(tGitTyped.server), "%s", server);
+    if (username && *username) {
+        if (strlen(username) >= sizeof(tGitTyped.username)) {
+            return smallclueGitAskFailed("Username", server, E2BIG);
+        }
+        strcpy(tGitTyped.username, username);
+    } else {
+        snprintf(prompt, sizeof(prompt), "Username for '%s': ", server);
+        int err = may_ask ? smallclueGitAskTerminal(prompt, true, tGitTyped.username,
+                                                    sizeof(tGitTyped.username)) : 0;
+        if (!may_ask || err != 0) {
+            smallclueGitForgetTypedCredentials();
+            return smallclueGitAskFailed("Username", server, err);
+        }
+    }
+
+    /* The user name as a URL has it: "me@example.com" is me%40example.com. */
+    char where[1536];
+    const char *host = strstr(server, "://") + 3;
+    size_t used = (size_t)snprintf(where, sizeof(where), "%.*s", (int)(host - server), server);
+    for (const char *p = tGitTyped.username; *p; ++p) {
+        unsigned char c = (unsigned char)*p;
+        bool plain = c < 0x80 && (isalnum(c) || strchr("-._~", c));
+        used += (size_t)snprintf(where + used, sizeof(where) - used, plain ? "%c" : "%%%02X", c);
+    }
+    snprintf(where + used, sizeof(where) - used, "@%s", host);
+
+    snprintf(prompt, sizeof(prompt), "Password for '%s': ", where);
+    int err = may_ask ? smallclueGitAskTerminal(prompt, false, tGitTyped.password,
+                                                sizeof(tGitTyped.password)) : 0;
+    if (!may_ask || err != 0) {
+        smallclueGitForgetTypedCredentials();
+        return smallclueGitAskFailed("Password", where, err);
+    }
+    tGitTyped.presented = true;
+    return git_credential_userpass_plaintext_new(out, tGitTyped.username, tGitTyped.password);
+}
+
 static int smallclueGitCredentialsCallback(git_credential **out, const char *url,
                                            const char *usernameFromUrl,
                                            unsigned int allowedTypes, void *payload) {
-    (void)url;
     (void)payload;
 
     if (allowedTypes & GIT_CREDENTIAL_SSH_KEY) {
@@ -105,11 +286,31 @@ static int smallclueGitCredentialsCallback(git_credential **out, const char *url
         const char *envUser = getenv("GIT_USERNAME");
         const char *envPass = getenv("GIT_PASSWORD");
         const char *envToken = getenv("GIT_TOKEN");
+        char server[sizeof(tGitTyped.server)];
+        bool have_server = smallclueGitUrlServer(url, server, sizeof(server));
+        /* libgit2 asks again each time the server says no, 15 times over. Once is git's answer. */
+        if (tGitTyped.presented) {
+            char message[sizeof(server) + 64];
+            snprintf(message, sizeof(message), "Authentication failed for '%s'", have_server ? server : "");
+            smallclueGitForgetTypedCredentials();
+            git_error_set_str(GIT_ERROR_HTTP, message);
+            return GIT_EAUTH;
+        }
         if (envUser && envPass) {
+            tGitTyped.presented = true;
             if (git_credential_userpass_plaintext_new(out, envUser, envPass) == 0) return 0;
         } else if (envToken && *envToken) {
             const char *tokenUser = usernameFromUrl ? usernameFromUrl : "x-access-token";
+            tGitTyped.presented = true;
             if (git_credential_userpass_plaintext_new(out, tokenUser, envToken) == 0) return 0;
+        } else if (have_server) {
+            const char *user = usernameFromUrl && *usernameFromUrl ? usernameFromUrl : envUser;
+            if (strcmp(tGitTyped.server, server) == 0 &&
+                (!user || !*user || strcmp(user, tGitTyped.username) == 0)) {
+                tGitTyped.presented = true;
+                return git_credential_userpass_plaintext_new(out, tGitTyped.username, tGitTyped.password);
+            }
+            return smallclueGitAskCredentials(out, server, user);
         }
     }
     if (allowedTypes & GIT_CREDENTIAL_DEFAULT) {
@@ -136,6 +337,8 @@ typedef enum SmallclueGitDiffMode {
 
 typedef struct SmallclueGitGlobalOptions {
     const char *start_path;
+    char **config;          /* "key=value" of each -c, in order; ours to free */
+    size_t config_count;
 } SmallclueGitGlobalOptions;
 
 static int smallclueGitPrintUsage(void) {
@@ -362,6 +565,124 @@ static int smallclueGitResolveStartPath(const SmallclueGitGlobalOptions *opts,
     return smallclueGitResolvePathFromBase(cwd, start, out, out_sz);
 }
 
+static void smallclueGitFreeGlobalOptions(SmallclueGitGlobalOptions *opts) {
+    for (size_t i = 0; i < opts->config_count; ++i) {
+        free(opts->config[i]);
+    }
+    free(opts->config);
+    opts->config = NULL;
+    opts->config_count = 0;
+}
+
+static int smallclueGitAddConfigOption(SmallclueGitGlobalOptions *opts, const char *spec) {
+    const char *eq = strchr(spec, '=');
+    const char *key_end = eq ? eq : spec + strlen(spec);
+    const char *dot = memchr(spec, '.', (size_t)(key_end - spec));
+    if (!dot || dot == spec || dot + 1 == key_end) {
+        fprintf(stderr, "error: key does not contain a section: %.*s\n", (int)(key_end - spec), spec);
+        fputs("fatal: unable to parse command-line config\n", stderr);
+        return -1;
+    }
+    char **grown = realloc(opts->config, (opts->config_count + 1) * sizeof(*grown));
+    if (!grown) {
+        smallclueGitPrintError("out of memory");
+        return -1;
+    }
+    opts->config = grown;
+    /* A key alone is true. */
+    size_t need = strlen(spec) + sizeof("=true");
+    char *copy = malloc(need);
+    if (!copy) {
+        smallclueGitPrintError("out of memory");
+        return -1;
+    }
+    snprintf(copy, need, "%s%s", spec, eq ? "" : "=true");
+    opts->config[opts->config_count++] = copy;
+    return 0;
+}
+
+/* The file `git config --global` is about: $GIT_CONFIG_GLOBAL, or ~/.gitconfig. */
+static bool smallclueGitGlobalConfigPath(char *out, size_t out_sz) {
+    const char *named = getenv("GIT_CONFIG_GLOBAL");
+    const char *home = getenv("HOME");
+    char path[PATH_MAX];
+    int n;
+    if (named) {
+        n = snprintf(path, sizeof(path), "%s", *named ? named : "/dev/null");
+    } else if (home && *home) {
+        n = snprintf(path, sizeof(path), "%s/.gitconfig", home);
+    } else {
+        return false;
+    }
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        return false;
+    }
+    /* libgit2 opens it past the app's path shims, as it does the key files above. */
+    char host[PATH_MAX];
+    const char *expanded = pscalPathVirtualized_hostPath(path, host);
+    n = snprintf(out, out_sz, "%s", expanded ? expanded : path);
+    return n > 0 && (size_t)n < out_sz;
+}
+
+/* git writes to ~/.config/git/config when that is there and ~/.gitconfig is not. */
+static bool smallclueGitGlobalConfigFile(char *out, size_t out_sz) {
+    if (!smallclueGitGlobalConfigPath(out, out_sz)) {
+        return false;
+    }
+    if (getenv("GIT_CONFIG_GLOBAL") || access(out, F_OK) == 0) {
+        return true;
+    }
+    const char *xdg = getenv("XDG_CONFIG_HOME");
+    const char *home = getenv("HOME");
+    char path[PATH_MAX];
+    int n = xdg && *xdg ? snprintf(path, sizeof(path), "%s/git/config", xdg)
+                        : snprintf(path, sizeof(path), "%s/.config/git/config", home ? home : "");
+    if (n < 0 || (size_t)n >= sizeof(path)) {
+        return true;
+    }
+    char host[PATH_MAX];
+    const char *expanded = pscalPathVirtualized_hostPath(path, host);
+    if (!expanded) {
+        expanded = path;
+    }
+    if (access(expanded, F_OK) == 0 && strlen(expanded) < out_sz) {
+        strcpy(out, expanded);
+    }
+    return true;
+}
+
+/* What the repository's configuration does not have by itself. libgit2 works out where the
+ * user's file is once for the process, which in AOK-Workstation several users' gits share, so it
+ * is told this one's. The -c settings go above every file, for this command only. */
+static int smallclueGitSetUpConfig(git_repository *repo, const SmallclueGitGlobalOptions *opts) {
+    git_config *cfg = NULL;
+    if (git_repository_config(&cfg, repo) != 0 || !cfg) {
+        return -1;
+    }
+    int rc = 0;
+    char global[PATH_MAX];
+    if (smallclueGitGlobalConfigPath(global, sizeof(global))) {
+        rc = git_config_add_file_ondisk(cfg, global, GIT_CONFIG_LEVEL_GLOBAL, repo, 1);
+    }
+    if (rc == 0 && opts->config_count > 0) {
+        git_config_backend *backend = NULL;
+        rc = git_config_backend_from_values(&backend, (const char **)opts->config, opts->config_count, NULL);
+        if (rc == 0) {
+            rc = git_config_add_backend(cfg, backend, GIT_CONFIG_LEVEL_APP, repo, 1);
+            if (rc != 0) {
+                backend->free(backend);
+            }
+        }
+    }
+    /* A file added is a file written to. `git config key value` is for the repository's own. */
+    git_config_level_t written = GIT_CONFIG_LEVEL_LOCAL;
+    if (rc == 0) {
+        rc = git_config_set_writeorder(cfg, &written, 1);
+    }
+    git_config_free(cfg);
+    return rc;
+}
+
 static int smallclueGitParseGlobalOptions(int argc,
                                           char **argv,
                                           SmallclueGitGlobalOptions *opts,
@@ -369,7 +690,7 @@ static int smallclueGitParseGlobalOptions(int argc,
     if (!opts || !out_subcmd_index) {
         return -1;
     }
-    opts->start_path = NULL;
+    memset(opts, 0, sizeof(*opts));
 
     int i = 1;
     while (i < argc) {
@@ -405,10 +726,16 @@ static int smallclueGitParseGlobalOptions(int argc,
                 smallclueGitPrintError("option '-c' requires a key=value argument");
                 return -1;
             }
+            if (smallclueGitAddConfigOption(opts, argv[i + 1]) != 0) {
+                return 128;
+            }
             i += 2;
             continue;
         }
         if (strncmp(arg, "-c", 2) == 0 && arg[2] != '\0') {
+            if (smallclueGitAddConfigOption(opts, arg + 2) != 0) {
+                return 128;
+            }
             i++;
             continue;
         }
@@ -1331,6 +1658,7 @@ static const char *smallclueGitKeptUrl(const char *url, char *buf, size_t buf_sz
  * wherever the process is, where git goes to the top of the work tree first. */
 static int smallclueGitRemoteReady(git_remote *remote, int direction, void *payload) {
     (void)payload;
+    tGitTyped.presented = false;
     const char *push_url = git_remote_pushurl(remote);
     const bool to_push_url = direction == GIT_DIRECTION_PUSH && push_url;
     const char *url = to_push_url ? push_url : git_remote_url(remote);
@@ -1405,6 +1733,8 @@ static int smallclueGitCommandConfig(git_repository *repo, int argc, char **argv
     SmallclueGitConfigOp op = SMALLCLUE_GIT_CONFIG_OP_NONE;
     const char *positionals[4];
     int positional_count = 0;
+    bool global = false;
+    bool local = false;
 
     for (int i = 0; i < argc; ++i) {
         const char *arg = argv[i];
@@ -1412,9 +1742,14 @@ static int smallclueGitCommandConfig(git_repository *repo, int argc, char **argv
             continue;
         }
         if (strcmp(arg, "--local") == 0) {
+            local = true;
             continue;
         }
-        if (strcmp(arg, "--global") == 0 || strcmp(arg, "--system") == 0 ||
+        if (strcmp(arg, "--global") == 0) {
+            global = true;
+            continue;
+        }
+        if (strcmp(arg, "--system") == 0 ||
             strcmp(arg, "--worktree") == 0 || strcmp(arg, "--file") == 0) {
             smallclueGitPrintError("unsupported config scope option");
             return 2;
@@ -1499,8 +1834,13 @@ static int smallclueGitCommandConfig(git_repository *repo, int argc, char **argv
         positionals[positional_count++] = arg;
     }
 
+    if (global && local) {
+        smallclueGitPrintError("only one config file at a time");
+        return 129;
+    }
     if (op == SMALLCLUE_GIT_CONFIG_OP_NONE) {
-        op = SMALLCLUE_GIT_CONFIG_OP_SET;
+        /* `git config user.name` asks, `git config user.name Me` sets. */
+        op = positional_count == 1 ? SMALLCLUE_GIT_CONFIG_OP_GET : SMALLCLUE_GIT_CONFIG_OP_SET;
     }
 
     const char *key = NULL;
@@ -1559,9 +1899,36 @@ static int smallclueGitCommandConfig(git_repository *repo, int argc, char **argv
     }
 
     git_config *cfg = NULL;
-    if (git_repository_config(&cfg, repo) != 0 || !cfg) {
+    if (global) {
+        char path[PATH_MAX];
+        if (!smallclueGitGlobalConfigFile(path, sizeof(path))) {
+            fputs("fatal: $HOME not set\n", stderr);
+            return 128;
+        }
+        if (op == SMALLCLUE_GIT_CONFIG_OP_LIST && access(path, R_OK) != 0) {
+            fprintf(stderr, "fatal: unable to read config file '%s': %s\n", path, strerror(errno));
+            return 128;
+        }
+        if (git_config_open_ondisk(&cfg, path) != 0 || !cfg) {
+            smallclueGitPrintLibgitError("config lookup failed");
+            return 1;
+        }
+    } else if (git_repository_config(&cfg, repo) != 0 || !cfg) {
         smallclueGitPrintLibgitError("config lookup failed");
         return 1;
+    }
+    /* What is changed is in the repository's own file. The user's values for the same key are not
+     * among those to replace or remove. */
+    if (!global && (local || (op != SMALLCLUE_GIT_CONFIG_OP_GET && op != SMALLCLUE_GIT_CONFIG_OP_GET_ALL &&
+                              op != SMALLCLUE_GIT_CONFIG_OP_LIST))) {
+        git_config *own = NULL;
+        int own_rc = git_config_open_level(&own, cfg, GIT_CONFIG_LEVEL_LOCAL);
+        git_config_free(cfg);
+        if (own_rc != 0 || !own) {
+            smallclueGitPrintLibgitError("config lookup failed");
+            return 1;
+        }
+        cfg = own;
     }
 
     int rc = 0;
@@ -3965,10 +4332,9 @@ static int smallclueGitCommandRm(git_repository *repo, int argc, char **argv) {
                     return 1;
                 }
                 if (rm_rc < 0) {
-                    int saved_errno = errno;
+                    fprintf(stderr, "git: rm failed for '%s': %s\n", entry_path, strerror(errno));
                     smallclueGitFreeStringList(matches, match_count);
                     git_index_free(index);
-                    fprintf(stderr, "git: rm failed for '%s': %s\n", entry_path, strerror(saved_errno));
                     return 1;
                 }
             }
@@ -4942,15 +5308,12 @@ stash_branch_cleanup:
         }
 
         git_signature *stash_sig = NULL;
-        if (git_signature_default(&stash_sig, repo) != 0 || !stash_sig) {
-            git_signature *author = NULL;
-            git_signature *committer = NULL;
-            if (smallclueGitCreateDefaultSignatures(repo, &author, &committer) != 0) {
+        if (git_signature_default_from_env(&stash_sig, NULL, repo) != 0 || !stash_sig) {
+            /* A stash is nobody else's to see: git makes it under this name. */
+            if (git_signature_now(&stash_sig, "git stash", "git@stash") != 0 || !stash_sig) {
                 smallclueGitPrintLibgitError("stash: signature creation failed");
                 return 1;
             }
-            stash_sig = author;
-            git_signature_free(committer);
         }
 
         git_stash_flags flags = GIT_STASH_DEFAULT;
@@ -5089,30 +5452,61 @@ static int smallclueGitCreateDefaultSignatures(git_repository *repo,
     *out_author = NULL;
     *out_committer = NULL;
 
-    git_signature *author = NULL;
-    if (git_signature_default(&author, repo) != 0 || !author) {
-        const char *name = getenv("GIT_AUTHOR_NAME");
-        const char *email = getenv("GIT_AUTHOR_EMAIL");
-        if (!name || !*name) {
-            name = "PSCAL User";
-        }
-        if (!email || !*email) {
-            email = "pscal@example.com";
-        }
-        if (git_signature_now(&author, name, email) != 0 || !author) {
-            return -1;
-        }
+    if (git_signature_default_from_env(out_author, out_committer, repo) == 0) {
+        return 0;
     }
+    *out_author = NULL;
+    *out_committer = NULL;
+    git_error_clear();
 
+    /* Whose is missing, and which half of it. */
+    git_signature *author = NULL;
+    int author_rc = git_signature_default_from_env(&author, NULL, repo);
+    git_signature_free(author);
     git_signature *committer = NULL;
-    if (git_signature_dup(&committer, author) != 0 || !committer) {
-        git_signature_free(author);
+    int rc = author_rc != 0 ? author_rc : git_signature_default_from_env(NULL, &committer, repo);
+    git_signature_free(committer);
+    if (rc != GIT_ENOTFOUND) {
+        const git_error *err = git_error_last();
+        fprintf(stderr, "fatal: %s\n", err && err->message ? err->message : "invalid identity");
         return -1;
     }
+    const char *whose = author_rc != 0 ? "Author" : "Committer";
+    bool have_email = getenv(author_rc != 0 ? "GIT_AUTHOR_EMAIL" : "GIT_COMMITTER_EMAIL") || getenv("EMAIL");
+    git_config *cfg = NULL;
+    if (!have_email && git_repository_config_snapshot(&cfg, repo) == 0) {
+        const char *value = NULL;
+        have_email = git_config_get_string(&value, cfg, "user.email") == 0;
+        git_config_free(cfg);
+    }
+    fprintf(stderr,
+            "%s identity unknown\n"
+            "\n"
+            "*** Please tell me who you are.\n"
+            "\n"
+            "Run\n"
+            "\n"
+            "  git config --global user.email \"you@example.com\"\n"
+            "  git config --global user.name \"Your Name\"\n"
+            "\n"
+            "to set your account's default identity.\n"
+            "Omit --global to set the identity only in this repository.\n"
+            "\n"
+            "fatal: no %s was given and auto-detection is disabled\n",
+            whose, have_email ? "name" : "email");
+    return -1;
+}
 
-    *out_author = author;
-    *out_committer = committer;
-    return 0;
+/* For what changes files before it commits them: says so, and stops it, before it starts. */
+static bool smallclueGitIdentityKnown(git_repository *repo) {
+    git_signature *author = NULL;
+    git_signature *committer = NULL;
+    if (smallclueGitCreateDefaultSignatures(repo, &author, &committer) != 0) {
+        return false;
+    }
+    git_signature_free(author);
+    git_signature_free(committer);
+    return true;
 }
 
 static int smallclueGitHardResetToHead(git_repository *repo, const char *context) {
@@ -5407,8 +5801,7 @@ static int smallclueGitCommandCommit(git_repository *repo, int argc, char **argv
         git_commit_free(head_commit);
         git_commit_free(reuse_message_commit);
         git_tree_free(tree);
-        smallclueGitPrintLibgitError("commit: signature creation failed");
-        return 1;
+        return 128;
     }
     if (amend && head_commit && !reset_author) {
         const git_signature *existing_author = git_commit_author(head_commit);
@@ -5464,8 +5857,8 @@ static int smallclueGitCommandCommit(git_repository *repo, int argc, char **argv
 
     char *owned_final_message = NULL;
     if (signoff) {
-        const char *co_name = (committer && committer->name) ? committer->name : "PSCAL User";
-        const char *co_email = (committer && committer->email) ? committer->email : "pscal@example.com";
+        const char *co_name = committer->name;
+        const char *co_email = committer->email;
         char trailer[512];
         int tn = snprintf(trailer, sizeof(trailer), "Signed-off-by: %s <%s>", co_name, co_email);
         if (tn < 0 || (size_t)tn >= sizeof(trailer)) {
@@ -7453,8 +7846,7 @@ static int smallclueGitCommandTagCreate(git_repository *repo,
         git_signature *committer = NULL;
         if (smallclueGitCreateDefaultSignatures(repo, &author, &committer) != 0) {
             git_object_free(target_obj);
-            smallclueGitPrintError("unable to resolve git user identity for tag");
-            return 1;
+            return 128;
         }
         rc = git_tag_create(&out_oid, repo, name, target_obj, author, message, force ? 1 : 0);
         git_signature_free(author);
@@ -11537,6 +11929,11 @@ static int smallclueGitCommandPull(git_repository *repo, int argc, char **argv) 
         }
     }
 
+    if (!smallclueGitIdentityKnown(repo)) {
+        rc = 128;
+        goto cleanup;
+    }
+
     if (can_ff && no_ff) {
         if (git_commit_tree(&result_tree, remote_head) != 0 || !result_tree) {
             smallclueGitPrintLibgitError("pull: remote tree lookup failed");
@@ -11580,7 +11977,7 @@ static int smallclueGitCommandPull(git_repository *repo, int argc, char **argv) 
     git_signature *author = NULL;
     git_signature *committer = NULL;
     if (smallclueGitCreateDefaultSignatures(repo, &author, &committer) != 0) {
-        smallclueGitPrintLibgitError("pull: signature creation failed");
+        rc = 128;
         goto cleanup;
     }
 
@@ -11850,6 +12247,11 @@ static int smallclueGitCommandMerge(git_repository *repo, int argc, char **argv)
         goto cleanup;
     }
 
+    if (!smallclueGitIdentityKnown(repo)) {
+        rc = 128;
+        goto cleanup;
+    }
+
     if (can_ff && no_ff) {
         if (git_commit_tree(&result_tree, remote_head) != 0 || !result_tree) {
             smallclueGitPrintLibgitError("merge: target tree lookup failed");
@@ -11893,7 +12295,7 @@ static int smallclueGitCommandMerge(git_repository *repo, int argc, char **argv)
     git_signature *author = NULL;
     git_signature *committer = NULL;
     if (smallclueGitCreateDefaultSignatures(repo, &author, &committer) != 0) {
-        smallclueGitPrintLibgitError("merge: signature creation failed");
+        rc = 128;
         goto cleanup;
     }
 
@@ -12091,6 +12493,11 @@ static int smallclueGitCommandCherryPick(git_repository *repo, int argc, char **
             return 128;
         }
 
+        if (!no_commit && !smallclueGitIdentityKnown(repo)) {
+            git_commit_free(picked);
+            return 128;
+        }
+
         git_cherrypick_options opts = GIT_CHERRYPICK_OPTIONS_INIT;
         opts.mainline = mainline;
         opts.checkout_opts.checkout_strategy = GIT_CHECKOUT_SAFE | GIT_CHECKOUT_RECREATE_MISSING;
@@ -12215,8 +12622,7 @@ static int smallclueGitCommandCherryPick(git_repository *repo, int argc, char **
         git_reference_free(head_ref);
         git_tree_free(tree);
         git_commit_free(picked);
-        smallclueGitPrintLibgitError("cherry-pick: signature creation failed");
-        return 1;
+        return 128;
     }
 
     const git_commit *parents[1];
@@ -12386,6 +12792,11 @@ static int smallclueGitCommandRevert(git_repository *repo, int argc, char **argv
             return 128;
         }
 
+        if (!no_commit && !smallclueGitIdentityKnown(repo)) {
+            git_commit_free(reverted);
+            return 128;
+        }
+
         git_revert_options opts = GIT_REVERT_OPTIONS_INIT;
         opts.mainline = mainline;
         opts.checkout_opts.checkout_strategy = GIT_CHECKOUT_SAFE | GIT_CHECKOUT_RECREATE_MISSING;
@@ -12495,8 +12906,7 @@ static int smallclueGitCommandRevert(git_repository *repo, int argc, char **argv
         git_reference_free(head_ref);
         git_tree_free(tree);
         git_commit_free(reverted);
-        smallclueGitPrintLibgitError("revert: signature creation failed");
-        return 1;
+        return 128;
     }
 
     const git_commit *parents[1];
@@ -12614,8 +13024,7 @@ static int smallclueGitRebaseRun(git_repository *repo, git_rebase *rebase, bool 
     git_signature *author = NULL;
     git_signature *committer = NULL;
     if (smallclueGitCreateDefaultSignatures(repo, &author, &committer) != 0) {
-        smallclueGitPrintLibgitError("rebase: signature creation failed");
-        return 1;
+        return 128;
     }
     git_signature_free(author);
 
@@ -12825,6 +13234,10 @@ static int smallclueGitCommandRebase(git_repository *repo, int argc, char **argv
     git_rebase *rebase = NULL;
     git_rebase_options opts = GIT_REBASE_OPTIONS_INIT;
     opts.checkout_options.checkout_strategy = GIT_CHECKOUT_SAFE | GIT_CHECKOUT_RECREATE_MISSING;
+    if (!smallclueGitIdentityKnown(repo)) {
+        git_annotated_commit_free(upstream);
+        return 128;
+    }
     if (git_rebase_init(&rebase, repo, NULL, upstream, NULL, &opts) != 0 || !rebase) {
         git_annotated_commit_free(upstream);
         smallclueGitPrintLibgitError("rebase init failed");
@@ -13162,6 +13575,7 @@ static int smallclueGitCommandPush(git_repository *repo, int argc, char **argv) 
 
     char generated_refspec[512];
     char pushed_refspecs_buf[64][512];
+    char normalized_refspecs_buf[64][512]; /* pushed_refspecs points into it until the push */
     char *pushed_refspecs[64];
     size_t pushed_count = 0;
 
@@ -13237,7 +13651,6 @@ static int smallclueGitCommandPush(git_repository *repo, int argc, char **argv) 
         }
         pushed_refspecs[pushed_count++] = generated_refspec;
     } else {
-        char normalized_refspecs_buf[64][512];
         for (size_t i = 0; i < user_refspec_count; ++i) {
             const char *raw_spec = user_refspecs[i];
             const char *spec = raw_spec;
@@ -13537,10 +13950,13 @@ int smallclueGitCommand(int argc, char **argv) {
 
     SmallclueGitGlobalOptions opts;
     int subcmd_index = 1;
-    if (smallclueGitParseGlobalOptions(argc, argv, &opts, &subcmd_index) != 0) {
-        return 2;
+    int options_rc = smallclueGitParseGlobalOptions(argc, argv, &opts, &subcmd_index);
+    if (options_rc != 0) {
+        smallclueGitFreeGlobalOptions(&opts);
+        return options_rc < 0 ? 2 : options_rc;
     }
     if (subcmd_index >= argc) {
+        smallclueGitFreeGlobalOptions(&opts);
         return smallclueGitPrintUsage();
     }
 
@@ -13548,14 +13964,17 @@ int smallclueGitCommand(int argc, char **argv) {
     char repo_start_path[PATH_MAX];
     if (smallclueGitResolveStartPath(&opts, repo_start_path, sizeof(repo_start_path)) != 0) {
         fprintf(stderr, "git: unable to resolve working directory: %s\n", strerror(errno));
+        smallclueGitFreeGlobalOptions(&opts);
         return 1;
     }
 
     int git_init_rc = git_libgit2_init();
     if (git_init_rc < 0) {
         smallclueGitPrintLibgitError("libgit2 init failed");
+        smallclueGitFreeGlobalOptions(&opts);
         return 1;
     }
+    smallclueGitForgetTypedCredentials();
 
     int rc = 1;
     git_repository *repo = NULL;
@@ -13573,6 +13992,16 @@ int smallclueGitCommand(int argc, char **argv) {
         goto done;
     }
 
+    /* The user's own settings need no repository. */
+    if (strcmp(subcmd, "config") == 0) {
+        for (int i = subcmd_index + 1; i < argc; ++i) {
+            if (argv[i] && strcmp(argv[i], "--global") == 0) {
+                rc = smallclueGitCommandConfig(NULL, argc - (subcmd_index + 1), &argv[subcmd_index + 1]);
+                goto done;
+            }
+        }
+    }
+
     if (smallclueGitOpenRepository(repo_start_path, &repo) != 0 || !repo) {
         if (strcmp(subcmd, "ls-remote") == 0) {
             rc = smallclueGitCommandLsRemote(NULL, argc - (subcmd_index + 1), &argv[subcmd_index + 1]);
@@ -13583,9 +14012,17 @@ int smallclueGitCommand(int argc, char **argv) {
         goto done;
     }
 
+    if (smallclueGitSetUpConfig(repo, &opts) != 0) {
+        smallclueGitPrintLibgitError("unable to read the configuration");
+        rc = 128;
+        goto done;
+    }
+
     rc = smallclueGitCommandMain(repo, subcmd, argc - (subcmd_index + 1), &argv[subcmd_index + 1]);
 
 done:
+    smallclueGitForgetTypedCredentials();
+    smallclueGitFreeGlobalOptions(&opts);
     if (repo) {
         git_repository_free(repo);
     }
