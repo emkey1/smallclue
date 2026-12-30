@@ -1,0 +1,1094 @@
+# What tools print: written by the programs of a GNU/Linux system, see run_tools.py
+
+# mktemp
+
+$ f=$(mktemp); echo $?; test -f "$f" && ls -l "$f" | cut -c1-10; echo "$f" | sed 's/tmp\.[A-Za-z0-9]\{10\}$/tmp.X/'
+| 0
+| -rw-------
+| DIR/tmp.X
+$ d=$(mktemp -d); test -d "$d" && ls -ld "$d" | cut -c1-10; echo "${#d}" | sed 's/.*/ok/'
+| drwx------
+| ok
+$ f=$(mktemp ab.XXXX); echo "$f" | sed 's/\.[A-Za-z0-9]\{4\}$/.X/'; test -f "$f"; echo $?
+| ab.X
+| 0
+$ f=$(mktemp ab.XXXXX.txt); echo "$f" | sed 's/\.[A-Za-z0-9]\{5\}\.txt$/.X/'; f=$(mktemp --suffix=.c XXXXXX); echo "$f" | sed 's/^[A-Za-z0-9]\{6\}/X/'
+| ab.X
+| X.c
+$ mktemp ab; mktemp abXX; echo $?
+| mktemp: too few X's in template ‘ab’
+| mktemp: too few X's in template ‘abXX’
+| 1
+$ mktemp XXXX XXXX; echo $?
+| mktemp: too many templates
+| Try 'mktemp --help' for more information.
+| 1
+$ mktemp --suffix=.c abXXXX.d; mktemp --suffix=a/b XXXX; mktemp XXXX/b
+| mktemp: with --suffix, template ‘abXXXX.d’ must end in X
+| mktemp: invalid suffix ‘a/b’, contains directory separator
+| mktemp: invalid suffix ‘/b’, contains directory separator
+[1]
+$ mktemp -p nosuch; echo $?; mktemp -q -p nosuch; echo $?; mktemp -d nosuch/XXXX; echo $?
+| mktemp: failed to create file via template ‘nosuch/tmp.XXXXXXXXXX’: No such file or directory
+| 1
+| 1
+| mktemp: failed to create directory via template ‘nosuch/XXXX’: No such file or directory
+| 1
+$ mkdir t; f=$(mktemp -p t XXXX); test -f "$f"; echo $? "${f%????}"; f=$(mktemp --tmpdir=t); echo "${f%??????????}"; f=$(mktemp -t aXXXX); echo "${f%????}"
+| 0 t/
+| t/tmp.
+| DIR/a
+$ mktemp -t a/XXXX; mktemp -p . /aXXXX; echo $?
+| mktemp: invalid template, ‘a/XXXX’, contains directory separator
+| mktemp: invalid template, ‘/aXXXX’; with --tmpdir, it may not be absolute
+| 1
+$ f=$(mktemp -u); test -e "$f"; echo $?; mktemp -u -d XXXX | wc -c | tr -d ' '
+| 1
+| 5
+$ mktemp --nosuch; echo $?
+| mktemp: unrecognized option '--nosuch'
+| Try 'mktemp --help' for more information.
+| 1
+$ a=$(mktemp); b=$(mktemp); test "$a" = "$b"; echo $?
+| 1
+
+# truncate
+
+$ truncate -s 5 a; ls -l a | awk '{print $5}'; printf hello > b; truncate -s 3 b; cat b; echo; truncate -s 5 b; od -An -tx1 b
+| 5
+| hel
+|  68 65 6c 00 00
+$ size() { ls -l "$1" | awk '{print $5}'; }; printf 0123456789 > a; for s in +5 -3 '<8' '<20' '>12' '%5' '/4' 1K 2kB 0; do truncate -s "$s" a; size a; done
+| 15
+| 12
+| 8
+| 8
+| 12
+| 15
+| 12
+| 1024
+| 2000
+| 0
+$ printf 0123456789 > a; printf 012 > b; truncate -r b a; cat a; echo; truncate -r a -s +2 b; wc -c < b | tr -d ' '
+| 012
+| 5
+$ truncate a; echo $?; truncate -s 5; echo $?; truncate -s x a; truncate -s '' a; echo $?; truncate -s /0 a
+| truncate: you must specify either ‘--size’ or ‘--reference’
+| Try 'truncate --help' for more information.
+| 1
+| truncate: missing file operand
+| Try 'truncate --help' for more information.
+| 1
+| truncate: Invalid number: ‘x’
+| truncate: Invalid number: ‘’
+| 1
+| truncate: division by zero
+[1]
+$ truncate -c -s 5 nosuch; echo $?; test -e nosuch; echo $?; truncate -s 5 nosuch/a; echo $?
+| 0
+| 1
+| truncate: cannot open 'nosuch/a' for writing: No such file or directory
+| 1
+$ truncate -s '<+5' a; truncate -r nosuch a; echo > b; truncate -r b -s 5 a; truncate -o a
+| truncate: multiple relative modifiers specified
+| Try 'truncate --help' for more information.
+| truncate: cannot stat 'nosuch': No such file or directory
+| truncate: you must specify a relative ‘--size’ with ‘--reference’
+| Try 'truncate --help' for more information.
+| truncate: you must specify either ‘--size’ or ‘--reference’
+| Try 'truncate --help' for more information.
+[1]
+
+# sync, nproc, arch, groups, nice, uuidgen
+
+$ echo a > a; sync a; echo $?; sync; echo $?; sync nosuch; echo $?; sync -d; echo $?
+| 0
+| 0
+| sync: error opening 'nosuch': No such file or directory
+| 1
+| sync: --data needs at least one argument
+| 1
+$ test "$(nproc)" -ge 1; echo $?; nproc --ignore=100000; nproc --ignore=x; echo $?; nproc 1; echo $?; test "$(nproc --all)" -ge "$(nproc)"; echo $?
+| 0
+| 1
+| nproc: invalid number: ‘x’
+| 1
+| nproc: extra operand ‘1’
+| Try 'nproc --help' for more information.
+| 1
+| 0
+$ test "$(arch)" = "$(uname -m)"; echo $?
+| 0
+$ test "$(groups)" = "$(id -Gn)"; echo $?; groups root | cut -d: -f1; groups nosuchuser 2>/dev/null; echo $?
+| 0
+| root 
+| 1
+# not in the apps
+$ n=$(nice); d() { echo $(($("$@") - n)); }; d nice; d nice nice; d nice -n 5 nice; d nice -7 nice; d nice -n 3 nice -n 4 nice
+| 0
+| 10
+| 5
+| 7
+| 7
+$ nice -n 2 echo a b; echo $?; nice sh -c 'exit 7'; echo $?; nice nosuchcommand 2>/dev/null; echo $?; nice -n; echo $?; nice -n x echo; echo $?; nice -n 5; echo $?
+| a b
+| 0
+| 7
+| 127
+| nice: option requires an argument -- 'n'
+| Try 'nice --help' for more information.
+| 125
+| nice: invalid adjustment ‘x’
+| 125
+| nice: a command must be given with an adjustment
+| Try 'nice --help' for more information.
+| 125
+$ uuidgen | grep -cE '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'; test "$(uuidgen)" = "$(uuidgen -r)"; echo $?
+| 1
+| 1
+
+# factor
+
+$ factor 0 1 2 3 4 12 97 100 1001 1024 65537 4294967296 999999999989 18446744073709551615 18446744073709551557
+| 0:
+| 1:
+| 2: 2
+| 3: 3
+| 4: 2 2
+| 12: 2 2 3
+| 97: 97
+| 100: 2 2 5 5
+| 1001: 7 11 13
+| 1024: 2 2 2 2 2 2 2 2 2 2
+| 65537: 65537
+| 4294967296: 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
+| 999999999989: 999999999989
+| 18446744073709551615: 3 5 17 257 641 65537 6700417
+| 18446744073709551557: 18446744073709551557
+$ factor -h 1024 360 7; factor 1000000007000000000 4611686014132420609 10967535067 9223372036854775807
+| 1024: 2^10
+| 360: 2^3 3^2 5
+| 7: 7
+| 1000000007000000000: 2 2 2 2 2 2 2 2 2 5 5 5 5 5 5 5 5 5 1000000007
+| 4611686014132420609: 2147483647 2147483647
+| 10967535067: 104723 104729
+| 9223372036854775807: 7 7 73 127 337 92737 649657
+$ echo '12 13
+> 14' | factor; factor 5 6; factor x 5 -- -3 2>&1 >/dev/null; echo $?; factor 1.5; echo $?
+| 12: 2 2 3
+| 13: 13
+| 14: 2 7
+| 5: 5
+| 6: 2 3
+| factor: ‘x’ is not a valid positive integer
+| factor: ‘-3’ is not a valid positive integer
+| 1
+| factor: ‘1.5’ is not a valid positive integer
+| 1
+$ factor +12 ' 15'; echo 'a 6' | factor; echo $?
+| 12: 2 2 3
+| 15: 3 5
+| factor: ‘a’ is not a valid positive integer
+| 6: 2 3
+| 1
+
+# expand and unexpand
+
+$ printf 'a\tb\tc\n\tx\n' | expand; printf 'a\tb\n' | expand -t 4; printf 'a\tb\n' | expand -4; printf '\ta\tb\n' | expand -i
+| a       b       c
+|         x
+| a   b
+| a   b
+|         a	b
+$ printf '\ta\tb\tc\td\te\n' | expand -t 2,5,9; printf '\ta\tb\tc\td\te\n' | expand -t 2,/5; printf '\ta\tb\tc\td\te\n' | expand -t 3,+4; printf '\ta\tb\n' | expand -2,6
+|   a  b   c d e
+|   a  b    c    d    e
+|    a   b   c   d   e
+|   a   b
+$ printf 'abc\b\b\tx\n\n\t\n' | expand | od -An -c | tr -s ' '; printf 'no newline\t.' | expand
+|  a b c \b \b x \n \n 
+|  \n
+| no newline      .
+\ no newline at the end
+$ expand -t 0; expand -t x; expand -t 5,3; echo $?; expand nosuch; echo $?; expand -t /3,4; expand -t 1/3; expand -t /3,+4
+| expand: tab size cannot be 0
+| expand: tab size contains invalid character(s): ‘x’
+| expand: tab sizes must be ascending
+| 1
+| expand: nosuch: No such file or directory
+| 1
+| expand: '/' specifier only allowed with the last value
+| expand: '/' specifier not at start of number: ‘/3’
+| expand: '/' specifier is mutually exclusive with '+'
+[1]
+$ printf 'a\tb\n' > x; printf '\tc' > y; expand x y - < x
+| a       b
+|         ca      b
+$ printf '        a       b\n    c\n' | unexpand | cat -v -t 2>/dev/null || true
+| ^Ia       b
+|     c
+$ t() { sed 's/	/<T>/g'; }; printf '        a        b   c\n' > a; unexpand a | t; unexpand -a a | t; unexpand -t 4 a | t; unexpand --first-only -t 4 a | t
+| <T>a        b   c
+| <T>a<T> b   c
+| <T><T>a<T><T> b<T> c
+| <T><T>a        b   c
+$ t() { sed 's/	/<T>/g'; }; printf 'abcdefg h\nabcdef  h\nabcdefg  h\n  \t x\n       x  y\n' | unexpand -a | t
+| abcdefg h
+| abcdef<T>h
+| abcdefg<T> h
+| <T> x
+|        x  y
+$ t() { sed 's/	/<T>/g'; }; printf '   a    b     c   \n' | unexpand -t 3,8,15 | t; printf '                    x\n' | unexpand -t 4,/6 | t; printf ' \t  \t a\n' | unexpand -a | t; printf 'a \t b\n' | unexpand -a | t
+| <T>a<T>b     c   
+| <T><T><T><T>  x
+| <T><T> a
+| a<T> b
+
+# tsort
+
+$ printf 'a b\nb c\na c\nd c\n' | tsort; echo "3 8 3 10 5 11 7 8 7 11 8 9 11 2 11 9 11 10" | tsort | tr '\n' ' '
+| a
+| d
+| b
+| c
+| 3 5 7 11 8 10 2 9 
+\ no newline at the end
+$ printf 'a b\nb c\nc a\nd a\n' | tsort; echo $?
+| d
+| tsort: -: input contains a loop:
+| tsort: a
+| tsort: b
+| tsort: c
+| a
+| b
+| c
+| 1
+$ printf 'a b c\n' | tsort; echo $?; tsort nosuch; echo $?; printf 'a a\nb b\na b\n' | tsort; tsort < /dev/null; tsort a b
+| tsort: -: input contains an odd number of tokens
+| 1
+| tsort: nosuch: No such file or directory
+| 1
+| a
+| b
+| tsort: extra operand ‘b’
+| Try 'tsort --help' for more information.
+[1]
+$ printf 'x y\ny x\np q\nq r\nr p\nm n\n' | tsort 2>&1 >/dev/null; printf 'main parse\nmain tail\ntail show\nparse lex\nparse err\nlex err\nshow err\n' | tsort
+| tsort: -: input contains a loop:
+| tsort: p
+| tsort: q
+| tsort: r
+| tsort: -: input contains a loop:
+| tsort: x
+| tsort: y
+| main
+| tail
+| parse
+| show
+| lex
+| err
+
+# join
+
+$ printf '1 a\n2 b\n3 c\n' > a; printf '1 x\n2 y y\n4 z\n' > b; join a b; echo; join -a 1 a b; echo; join -a 2 a b; echo; join -v 1 a b; join -v 2 a b
+| 1 a x
+| 2 b y y
+|
+| 1 a x
+| 2 b y y
+| 3 c
+|
+| 1 a x
+| 2 b y y
+| 4 z
+|
+| 3 c
+| 4 z
+$ printf '1 a\n2 b\n3 c\n' > a; printf '1 x\n2 y y\n4 z\n' > b; join -a 1 -a 2 -e - -o 0,1.2,2.2,2.3 a b; echo; join -o auto -a 1 -a 2 -e E a b; join -o '1.1 2.2' a b
+| 1 a x -
+| 2 b y y
+| 3 c - -
+| 4 - z -
+|
+| 1 a x
+| 2 b y
+| 3 c E
+| 4 E z
+| 1 x
+| 2 y
+$ printf 'a:1:x\nb:2:y\n' > a; printf '1:one\n2:two\n' > b; join -t: -1 2 -2 1 a b; join -t : -1 2 b a; join -t: -j 1 a b; echo $?
+| 1:a:x:one
+| 2:b:y:two
+| 0
+$ printf 'k 1\nk 2\nm 3\n' > a; printf 'k a\nk b\nm c\nm d\n' > b; join a b; join -i a - < b
+| k 1 a
+| k 1 b
+| k 2 a
+| k 2 b
+| m 3 c
+| m 3 d
+| k 1 a
+| k 1 b
+| k 2 a
+| k 2 b
+| m 3 c
+| m 3 d
+$ printf 'b 1\na 2\n' > a; printf 'a x\nb y\n' > b; join a b; echo $?; join --nocheck-order a b; echo $?; join --check-order b a; echo $?
+| join: a:2: is not sorted: a 2
+| b 1 y
+| join: input is not in sorted order
+| 1
+| b 1 y
+| 0
+| join: a:2: is not sorted: a 2
+| 1
+$ printf 'A 1\nb 2\n' > a; printf 'a x\nB y\n' > b; join a b; join -i a b; echo $?
+| join: b:2: is not sorted: B y
+| join: input is not in sorted order
+| A 1 x
+| b 2 y
+| 0
+$ printf 'id name\n1 a\n2 b\n' > a; printf 'id city\n1 x\n3 y\n' > b; join --header a b; join --header -a 1 -a 2 a b
+| id name city
+| 1 a x
+| id name city
+| 1 a x
+| 2 b
+| 3 y
+$ printf 'a,,c\n,x,y\n' > a; printf 'a,1\n' > b; join -t, a b; join -t, -a 1 -e NONE -o 0,1.2,1.3,2.2 a b
+| a,,c,1
+| a,NONE,c,1
+| NONE,x,y,NONE
+$ printf '  a   1  2\n b 3\n' > a; printf 'a x\nb  y\n' > b; join a b; join -1 3 a b; echo $?
+| a 1 2 x
+| b 3 y
+| 0
+$ join a; echo $?; join; join a b c; join -a 3 a b; join -1 0 a b; join -o 3.1 a b; join -o 1 a b; join -t ab a b; echo $?; join nosuch a; echo $?
+| join: missing operand after ‘a’
+| Try 'join --help' for more information.
+| 1
+| join: missing operand
+| Try 'join --help' for more information.
+| join: extra operand 'c'
+| Try 'join --help' for more information.
+| join: invalid field number: ‘3’
+| join: invalid field number: ‘0’
+| join: invalid file number in field spec: ‘3.1’
+| join: invalid field specifier: ‘1’
+| join: multi-character tab ‘ab’
+| 1
+| join: nosuch: No such file or directory
+| 1
+$ printf 'a 1\0b 2\0' > a; printf 'a x\0b y\0' > b; join -z a b | tr '\0' '\n'; printf 'a b\n' > c; printf 'a b\n' > d; join -t '' c d; join c /dev/null; join -a1 c /dev/null
+| a 1 x
+| b 2 y
+| a b
+| a b
+
+# shuf
+
+$ seq 100 > a; shuf a > b; cmp -s a b; echo $?; sort -n b | cmp - a; echo $?; shuf -n 5 a | wc -l | tr -d ' '; shuf -n 0 a; shuf -n 5 -n 2 a | wc -l | tr -d ' '
+| 1
+| 0
+| 5
+| 2
+$ shuf -e a b c | sort; shuf -i 5-9 | sort -n | tr '\n' ' '; shuf -i 1-1000000 -n 3 | wc -l | tr -d ' '; shuf -i 3-3; shuf -r -n 4 -e x; shuf -i 1-0
+| a
+| b
+| c
+| 5 6 7 8 9 3
+| 3
+| x
+| x
+| x
+| x
+$ shuf -i 1-3 -o out; sort out; shuf -z -e a | tr '\0' '\n'; printf 'a\nb' | shuf | sort; shuf < /dev/null; echo $?; shuf -r -n 1 < /dev/null; echo $?
+| 1
+| 2
+| 3
+| a
+| a
+| b
+| 0
+| shuf: no lines to repeat
+| 1
+$ shuf -i 5-1; shuf -i x; shuf -n x a; shuf -e -i 1-2; shuf a b; shuf nosuch; echo $?; shuf -i 1-2 -i 1-3; shuf -i 1-2 a
+| shuf: invalid input range: ‘5-1’
+| shuf: invalid input range: ‘x’
+| shuf: invalid line count: ‘x’
+| shuf: cannot combine -e and -i options
+| Try 'shuf --help' for more information.
+| shuf: extra operand ‘b’
+| Try 'shuf --help' for more information.
+| shuf: nosuch: No such file or directory
+| 1
+| shuf: multiple -i options specified
+| shuf: extra operand ‘a’
+| Try 'shuf --help' for more information.
+[1]
+$ shuf -i 1-1000000 -n 70000 | sort -u | wc -l | tr -d ' '; shuf -i 1-10 -r -n 1000 | sort -un | tr '\n' ' '; shuf -i 1-18446744073709551615 -n 2 | wc -l | tr -d ' '
+| 70000
+| 1 2 3 4 5 6 7 8 9 10 2
+
+# strings
+
+$ printf 'ab\0hello\1world!\0abc\0tab\there\n' > a; strings a; strings -n 3 a; strings -2 a; strings -t d a; strings -t x -n 3 a; strings -o a; strings -f a; strings < a
+| hello
+| world!
+| tab	here
+| hello
+| world!
+| abc
+| tab	here
+| ab
+| hello
+| world!
+| abc
+| tab	here
+|       3 hello
+|       9 world!
+|      20 tab	here
+|       3 hello
+|       9 world!
+|      10 abc
+|      14 tab	here
+|       3 hello
+|      11 world!
+|      24 tab	here
+| a: hello
+| a: world!
+| a: tab	here
+| hello
+| world!
+| tab	here
+$ printf 'a\0b\0c\0d\0e\0\0\0xyzw' > a; strings -e l a; printf '\0a\0b\0c\0d\0' > b; strings -e b b; strings -s '|' b a; printf 'caf\351 abc\0' > c; strings -e S c | od -An -c | tr -s ' '; strings c
+| abcde
+| abcd
+| xyzw| c a f 351 a b c \n
+|  abc
+$ strings nosuch; echo $?; mkdir d; strings -n 0 d; echo $?; strings -t z d 2>/dev/null; echo $?; : > e; strings e; echo $?; printf 'line one\nline two\n' > w; strings -w w
+| strings: 'nosuch': No such file
+| 1
+| strings: minimum string length is too small: 0
+| 1
+| 1
+| 0
+| line one
+| line two
+|
+
+# column
+
+$ printf 'a b c\nlonger x y\n1 22 333\n' > a; column -t a; column -t -o '|' a; printf 'a:b\nccc::d\n' | column -t -s:; printf 'a:b\nccc:d\n' | column -s : -t -o ' : '
+| a       b   c
+| longer  x   y
+| 1       22  333
+| a     |b |c
+| longer|x |y
+| 1     |22|333
+| a    b  
+| ccc     d
+| a   : b
+| ccc : d
+$ printf 'name age\nann 7\nbob 12\n' | column -t -N X,Y -R Y; printf 'a 1 z\nbb 22 yy\n' | column -t -R 2; printf 'a 1 z\nbb 22 yy\n' | column -t -H 2; printf 'a 1\n' | column -t -N X,Y -d
+| X       Y
+| name  age
+| ann     7
+| bob    12
+| a    1  z
+| bb  22  yy
+| a   z
+| bb  yy
+| a  1
+$ seq 20 | column -c 40; echo; seq 20 | column -x -c 40; echo; printf 'one\ntwo\nthree\n' | column -c 80; printf 'averyveryverylongline\nb\n' | column -c 10
+| 1	5	9	13	17
+| 2	6	10	14	18
+| 3	7	11	15	19
+| 4	8	12	16	20
+|
+| 1	2	3	4	5
+| 6	7	8	9	10
+| 11	12	13	14	15
+| 16	17	18	19	20
+|
+| one	two	three
+| averyveryverylongline
+| b
+$ printf 'a b\n\n\nc d\n' | column -t; printf 'a b\n\nc d\n' | column -t -L; printf 'a b c d\ne f g h\n' | column -t -l 2; column < /dev/null; echo $?; column nosuch; echo $?
+| a  b
+| c  d
+| a  b
+|    
+| c  d
+| a  b c d
+| e  f g h
+| 0
+| column: nosuch: No such file or directory
+| 1
+$ printf 'é bb\nccc d\n' | column -t; printf '日本 x\nabc y\n' | column -t; printf 'a\tb  c\n' | column -t; printf '  lead x\n' | column -t; printf 'a b\nc\n' | column -t; COLUMNS=30 column -x <<E
+> alpha
+> beta
+> gamma
+> E
+| é    bb
+| ccc  d
+| 日本  x
+| abc   y
+| a  b  c
+| lead  x
+| a  b
+| c  
+| alpha	beta	gamma
+
+# hexdump
+
+$ printf 'hello world\n\0\1\377abcdefgh' > a; hexdump a; hexdump -C a; hexdump -b a; hexdump -c a; hexdump -d a; hexdump -o a; hexdump -x a
+| 0000000 6568 6c6c 206f 6f77 6c72 0a64 0100 61ff
+| 0000010 6362 6564 6766 0068                    
+| 0000017
+| 00000000  68 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 01 ff 61  |hello world....a|
+| 00000010  62 63 64 65 66 67 68                              |bcdefgh|
+| 00000017
+| 0000000 150 145 154 154 157 040 167 157 162 154 144 012 000 001 377 141
+| 0000010 142 143 144 145 146 147 150                                    
+| 0000017
+| 0000000   h   e   l   l   o       w   o   r   l   d  \n  \0 001 377   a
+| 0000010   b   c   d   e   f   g   h                                    
+| 0000017
+| 0000000   25960   27756   08303   28535   27762   02660   00256   25087
+| 0000010   25442   25956   26470   00104                                
+| 0000017
+| 0000000  062550  066154  020157  067567  066162  005144  000400  060777
+| 0000010  061542  062544  063546  000150                                
+| 0000017
+| 0000000    6568    6c6c    206f    6f77    6c72    0a64    0100    61ff
+| 0000010    6362    6564    6766    0068                                
+| 0000017
+$ printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab' > a; hexdump a; hexdump -C a; hexdump -v -C a; hexdump -C -n 5 a; hexdump -C -s 0x30 a; hexdump -s 50 a; hexdump -n 0 a; hexdump -C < /dev/null
+| 0000000 6161 6161 6161 6161 6161 6161 6161 6161
+| *
+| 0000030 6161 6261                              
+| 0000034
+| 00000000  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|
+| *
+| 00000030  61 61 61 62                                       |aaab|
+| 00000034
+| 00000000  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|
+| 00000010  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|
+| 00000020  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|
+| 00000030  61 61 61 62                                       |aaab|
+| 00000034
+| 00000000  61 61 61 61 61                                    |aaaaa|
+| 00000005
+| 00000030  61 61 61 62                                       |aaab|
+| 00000034
+| 0000032 6261                                   
+| 0000034
+$ printf 'abc' > a; printf 'defg' > b; hexdump -C a b; hexdump -C -s 4 a b; hexdump -C a nosuch; echo $?; hexdump -Cx a; hexdump -n x a; echo $?
+| 00000000  61 62 63 64 65 66 67                              |abcdefg|
+| 00000007
+| 00000004  65 66 67                                          |efg|
+| 00000007
+| hexdump: nosuch: No such file or directory
+| 00000000  61 62 63                                          |abc|
+| 00000003
+| 1
+| 00000000  61 62 63                                          |abc|
+| 0000000    6261    0063                                                
+| 0000003
+| hexdump: failed to parse length: 'x': Invalid argument
+| 1
+
+# xxd
+
+$ printf 'hello world, this is it\n\0\1\377' > a; xxd a; xxd -p a; xxd -i a; xxd -b a; xxd -c 8 a; xxd -g 1 a; xxd -g 4 -c 12 a; xxd -u a; xxd -e a
+| 00000000: 6865 6c6c 6f20 776f 726c 642c 2074 6869  hello world, thi
+| 00000010: 7320 6973 2069 740a 0001 ff              s is it....
+| 68656c6c6f20776f726c642c20746869732069732069740a0001ff
+| unsigned char a[] = {
+|   0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x2c,
+|   0x20, 0x74, 0x68, 0x69, 0x73, 0x20, 0x69, 0x73, 0x20, 0x69, 0x74, 0x0a,
+|   0x00, 0x01, 0xff
+| };
+| unsigned int a_len = 27;
+| 00000000: 01101000 01100101 01101100 01101100 01101111 00100000  hello 
+| 00000006: 01110111 01101111 01110010 01101100 01100100 00101100  world,
+| 0000000c: 00100000 01110100 01101000 01101001 01110011 00100000   this 
+| 00000012: 01101001 01110011 00100000 01101001 01110100 00001010  is it.
+| 00000018: 00000000 00000001 11111111                             ...
+| 00000000: 6865 6c6c 6f20 776f  hello wo
+| 00000008: 726c 642c 2074 6869  rld, thi
+| 00000010: 7320 6973 2069 740a  s is it.
+| 00000018: 0001 ff              ...
+| 00000000: 68 65 6c 6c 6f 20 77 6f 72 6c 64 2c 20 74 68 69  hello world, thi
+| 00000010: 73 20 69 73 20 69 74 0a 00 01 ff                 s is it....
+| 00000000: 68656c6c 6f20776f 726c642c  hello world,
+| 0000000c: 20746869 73206973 2069740a   this is it.
+| 00000018: 0001ff                      ...
+| 00000000: 6865 6C6C 6F20 776F 726C 642C 2074 6869  hello world, thi
+| 00000010: 7320 6973 2069 740A 0001 FF              s is it....
+| 00000000: 6c6c6568 6f77206f 2c646c72 69687420   hello world, thi
+| 00000010: 73692073 0a746920   ff0100            s is it....
+$ printf 'hello world, this is it\n\0\1\377' > a; xxd -l 5 a; xxd -s 6 a; xxd -s -4 a; xxd -s +3 -l 4 a; xxd -o 256 -l 20 a; xxd -d a; xxd -g 0 a; xxd -ps -c 5 a; xxd -p -c 0 a; xxd -i < a; xxd -c 3 -l 10 a
+| 00000000: 6865 6c6c 6f                             hello
+| 00000006: 776f 726c 642c 2074 6869 7320 6973 2069  world, this is i
+| 00000016: 740a 0001 ff                             t....
+| 00000017: 0a00 01ff                                ....
+| 00000003: 6c6f 2077                                lo w
+| 00000100: 6865 6c6c 6f20 776f 726c 642c 2074 6869  hello world, thi
+| 00000110: 7320 6973                                s is
+| 00000000: 6865 6c6c 6f20 776f 726c 642c 2074 6869  hello world, thi
+| 00000016: 7320 6973 2069 740a 0001 ff              s is it....
+| 00000000: 68656c6c6f20776f726c642c20746869  hello world, thi
+| 00000010: 732069732069740a0001ff            s is it....
+| 68656c6c6f
+| 20776f726c
+| 642c207468
+| 6973206973
+| 2069740a00
+| 01ff
+| 68656c6c6f20776f726c642c20746869732069732069740a0001ff
+|   0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x20, 0x77, 0x6f, 0x72, 0x6c, 0x64, 0x2c,
+|   0x20, 0x74, 0x68, 0x69, 0x73, 0x20, 0x69, 0x73, 0x20, 0x69, 0x74, 0x0a,
+|   0x00, 0x01, 0xff
+| 00000000: 6865 6c  hel
+| 00000003: 6c6f 20  lo 
+| 00000006: 776f 72  wor
+| 00000009: 6c       l
+$ printf 'hello world, this is it\n\0\1\377' > a; xxd a | xxd -r | cmp - a; xxd -p a | xxd -r -p | cmp - a; xxd -c 7 -g 3 a | xxd -r -c 7 | cmp - a; echo 68656c6c6f0a | xxd -r -p; echo '68 65 6C 6c
+> 6f 0a' | xxd -r -p; xxd -b a | xxd -r -b | cmp - a; echo $?
+| hello
+| hello
+| 0
+$ echo 'hello world' > a; echo '00000006: 5757' | xxd -r - a; cat a; echo '0000002: 41 42' | xxd -r | od -An -tx1; echo '3: 41' | xxd -r -s -3; echo
+| hello WWrld
+|  00 00 41 42
+| A
+$ printf '%064d' 0 | tr 0 '\0' > z; printf x >> z; xxd -a z; xxd -a -l 64 z; xxd -a -l 32 z; xxd -a -l 48 z; xxd nosuch; echo $?; : > e; xxd e; xxd -i e; xxd -i -n my-name a 2>/dev/null; xxd -i -C -n ab z | tail -1
+| 00000000: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+| *
+| 00000040: 78                                       x
+| 00000000: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+| *
+| 00000030: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+| 00000000: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+| 00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+| 00000000: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+| 00000010: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+| 00000020: 0000 0000 0000 0000 0000 0000 0000 0000  ................
+| xxd: nosuch: No such file or directory
+| 2
+| unsigned char e[] = {
+| };
+| unsigned int e_len = 0;
+| unsigned int AB_LEN = 65;
+$ echo abc > a-b.c; xxd -i a-b.c; xxd -i -u a-b.c; xxd a-b.c out; cat out; xxd -len 2 a-b.c; xxd -cols 2 a-b.c; xxd -plain a-b.c; echo abc > 1a; xxd -i 1a
+| unsigned char a_b_c[] = {
+|   0x61, 0x62, 0x63, 0x0a
+| };
+| unsigned int a_b_c_len = 4;
+| unsigned char a_b_c[] = {
+|   0X61, 0X62, 0X63, 0X0A
+| };
+| unsigned int a_b_c_len = 4;
+| 00000000: 6162 630a                                abc.
+| 00000000: 6162                                     ab
+| 00000000: 6162  ab
+| 00000002: 630a  c.
+| 6162630a
+| unsigned char __1a[] = {
+|   0x61, 0x62, 0x63, 0x0a
+| };
+| unsigned int __1a_len = 4;
+
+# checksums
+
+$ printf abc > a; printf 'x y' > 'b c'; for h in md5 sha1 sha224 sha256 sha384 sha512; do ${h}sum a 'b c'; done; md5sum < a; md5sum - < a
+| 900150983cd24fb0d6963f7d28e17f72  a
+| c8d1ae9296335b1cfc3d0d1b47b664a7  b c
+| a9993e364706816aba3e25717850c26c9cd0d89d  a
+| 73dec5934adc195963f7272933dfcc9b9cb93679  b c
+| 23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7  a
+| 3343928539c2eac5b4e642b6d4c1edb67a03ecf0f3b2939dd49e4675  b c
+| ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a
+| 887fcea6a80333c6c02ae7e79735f0edad8d811f0b61431495f796f4bf6a7c19  b c
+| cb00753f45a35e8bb5a03d699ac65007272c32ab0eded1631a8b605a43ff5bed8086072ba1e7cc2358baeca134c825a7  a
+| b615c5074586735baa1003e8b7d558370317519b5127c977d9f32ed344e5ceda6980596eb6646f27f943caf1b74c12b3  b c
+| ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f  a
+| be363668d9fe92bc79801a4df32236ba6438b69e33fa89f8c7a73f4d57f286a8d3943aa2f74f5fca0a4e0872ab859975b68077c563cbbc73555fb097f586b8f5  b c
+| 900150983cd24fb0d6963f7d28e17f72  -
+| 900150983cd24fb0d6963f7d28e17f72  -
+$ printf abc > a; printf xyz > b; sha512sum a b > s; sha512sum -c s; echo $?; echo q > b; sha512sum -c s; echo $?; sha512sum --quiet -c s; sha512sum --status -c s; echo $?; rm b; sha512sum -c s; echo $?; sha512sum --ignore-missing -c s; echo $?
+| a: OK
+| b: OK
+| 0
+| a: OK
+| b: FAILED
+| sha512sum: WARNING: 1 computed checksum did NOT match
+| 1
+| b: FAILED
+| sha512sum: WARNING: 1 computed checksum did NOT match
+| 1
+| a: OK
+| sha512sum: b: No such file or directory
+| b: FAILED open or read
+| sha512sum: WARNING: 1 listed file could not be read
+| 1
+| a: OK
+| 0
+$ printf abc > a; sha256sum --tag a; sha256sum --tag a | sha256sum -c; md5sum -b a; md5sum -z a | tr '\0' '\n'; sha224sum a nosuch; echo $?; md5sum -c nosuch; echo $?
+| SHA256 (a) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+| a: OK
+| 900150983cd24fb0d6963f7d28e17f72 *a
+| 900150983cd24fb0d6963f7d28e17f72  a
+| 23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7  a
+| sha224sum: nosuch: No such file or directory
+| 1
+| md5sum: nosuch: No such file or directory
+| 1
+$ printf abc > a; md5sum a > s; echo garbage >> s; md5sum -c s; echo $?; md5sum --strict -c s; echo $?; md5sum -w -c s; echo garbage | md5sum -c; echo $?; echo "$(md5sum a | tr a-f A-F)" | sed 's/  A/  a/' | md5sum -c; md5sum --quiet a; echo $?
+| a: OK
+| md5sum: WARNING: 1 line is improperly formatted
+| 0
+| a: OK
+| md5sum: WARNING: 1 line is improperly formatted
+| 1
+| a: OK
+| md5sum: s: 2: improperly formatted MD5 checksum line
+| md5sum: WARNING: 1 line is improperly formatted
+| md5sum: 'standard input': no properly formatted checksum lines found
+| 1
+| a: OK
+| md5sum: the --quiet option is meaningful only when verifying checksums
+| Try 'md5sum --help' for more information.
+| 1
+$ printf abc > 'a\b'; md5sum 'a\b'; md5sum 'a\b' | md5sum -c; md5sum --tag 'a\b'; md5sum --tag -c x; md5sum --nosuch; echo $?
+| \900150983cd24fb0d6963f7d28e17f72  a\\b
+| \a\\b: OK
+| \MD5 (a\\b) = 900150983cd24fb0d6963f7d28e17f72
+| md5sum: the --tag option is meaningless when verifying checksums
+| Try 'md5sum --help' for more information.
+| md5sum: unrecognized option '--nosuch'
+| Try 'md5sum --help' for more information.
+| 1
+$ printf abc > a; cksum a; cksum < a; cksum a /dev/null; cksum -a sha256 a; cksum -a sha256 --untagged a; cksum -a md5 a | cksum -c; cksum nosuch; echo $?; seq 100000 | cksum
+| 1219131554 3 a
+| 1219131554 3
+| 1219131554 3 a
+| 4294967295 0 /dev/null
+| SHA256 (a) = ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+| ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  a
+| a: OK
+| cksum: nosuch: No such file or directory
+| 1
+| 2052179976 588895
+
+# paste
+
+$ seq 3 | paste -sd' '; seq 3 | paste -sd,; seq 4 | paste -d' ' - -; seq 3 | paste -s; seq 5 | paste -sd '+-'; seq 6 | paste -d ',\n' - - -; seq 3 | paste -sd '\0'; seq 3 | paste -s -d ''
+| 1 2 3
+| 1,2,3
+| 1 2
+| 3 4
+| 1	2	3
+| 1+2-3+4-5
+| 1,2
+| 3
+| 4,5
+| 6
+| 123
+| 123
+$ seq 3 > a; seq 2 > b; paste a b; paste b a; paste -d: a b a; paste -s a b; paste a nosuch; echo $?; paste -s a nosuch; echo $?; paste a - < b; printf 'a\nb' | paste - b; paste /dev/null a; paste -s /dev/null | od -An -c
+| 1	1
+| 2	2
+| 3	
+| 1	1
+| 2	2
+| 	3
+| 1:1:1
+| 2:2:2
+| 3::3
+| 1	2	3
+| 1	2
+| paste: nosuch: No such file or directory
+| 1
+| 1	2	3
+| paste: nosuch: No such file or directory
+| 1
+| 1	1
+| 2	2
+| 3	
+| a	1
+| b	2
+| 	1
+| 	2
+| 	3
+|   \n
+$ printf 'a\0b\0' | paste -z - - | tr '\0' '\n'; printf 'a\0b\0' | paste -sz -d, | tr '\0' '\n'; paste -d; echo $?; paste -d 'a\' a; echo $?; paste -d '\\' - - <<E
+> 1
+> 2
+> E
+| a	b
+| a,b
+| paste: option requires an argument -- 'd'
+| Try 'paste --help' for more information.
+| 1
+| paste: delimiter list ends with an unescaped backslash: a\
+| 1
+| 1\2
+
+# patch
+
+$ seq 10 > f; seq 10 | sed 's/5/five/' > g; diff -u f g > p; patch < p; echo $?; cat f | tr '\n' ' '; ls
+| patching file f
+| 0
+| 1 2 3 4 five 6 7 8 9 10 f
+| g
+| p
+$ seq 10 > f; seq 10 | sed 's/5/five/' > g; diff -u f g > p; patch --dry-run < p; echo $?; cmp f g; patch -s < p; cmp f g; patch -R < p; cat f | tr '\n' ' '; patch -R --dry-run f p; echo $?
+| checking file f
+| 0
+| f g differ: byte 9, line 5
+| patching file f
+| 1 2 3 4 5 6 7 8 9 10 checking file f
+| Unreversed patch detected!  Ignore -R? [n] 
+| Apply anyway? [n] 
+| Skipping patch.
+| 1 out of 1 hunk ignored
+| 1
+$ seq 10 > f; seq 10 | sed 's/5/five/' > g; diff -u f g > p; patch f p; patch -N f p; echo $?; ls; cat f.rej | sed 's/	.*//'
+| patching file f
+| patching file f
+| Reversed (or previously applied) patch detected!  Skipping patch.
+| 1 out of 1 hunk ignored -- saving rejects to file f.rej
+| 1
+| f
+| f.rej
+| g
+| p
+| --- f
+| +++ g
+| @@ -2,7 +2,7 @@
+|  2
+|  3
+|  4
+| -5
+| +five
+|  6
+|  7
+|  8
+$ seq 10 > f; seq 10 | sed 's/5/five/' > g; diff -u f g > p; patch f < p; patch -t f < p; echo $?; tr '\n' ' ' < f
+| patching file f
+| patching file f
+| Reversed (or previously applied) patch detected!  Assuming -R.
+| 0
+| 1 2 3 4 5 6 7 8 9 10 
+\ no newline at the end
+$ seq 20 > f; seq 20 | sed 's/^15$/fifteen/' > g; diff -u f g > p; (echo a; echo b; seq 20) > f; patch f p; sed -n 15,19p f; ls
+| patching file f
+| Hunk #1 succeeded at 14 (offset 2 lines).
+| 13
+| 14
+| fifteen
+| 16
+| 17
+| f
+| f.orig
+| g
+| p
+$ seq 20 > f; seq 20 | sed 's/^15$/fifteen/' > g; diff -u f g > p; seq 20 | sed 's/^12$/twelve/' > f; patch f p; sed -n 11,16p f; seq 20 | sed 's/^1[24]$/x/' > f; patch f p; echo $?; seq 20 | sed 's/^1[24]$/x/' > f; patch -F 3 f p; patch -F 0 f p
+| patching file f
+| Hunk #1 succeeded at 12 with fuzz 1.
+| 11
+| twelve
+| 13
+| 14
+| fifteen
+| 16
+| patching file f
+| Hunk #1 FAILED at 12.
+| 1 out of 1 hunk FAILED -- saving rejects to file f.rej
+| 1
+| patching file f
+| Hunk #1 succeeded at 12 with fuzz 3.
+| patching file f
+| Hunk #1 FAILED at 12.
+| 1 out of 1 hunk FAILED -- saving rejects to file f.rej
+[1]
+$ seq 30 > f; seq 30 | sed 's/^5$/five/; s/^25$/twenty/' > g; diff -u f g > p; seq 30 | sed 's/^25$/zz/' > f; patch f p; echo $?; sed 's/	.*//' f.rej; sed -n '5p;25p' f; patch --dry-run -R f p; echo $?
+| patching file f
+| Hunk #2 FAILED at 22.
+| 1 out of 2 hunks FAILED -- saving rejects to file f.rej
+| 1
+| --- f
+| +++ g
+| @@ -22,7 +22,7 @@
+|  22
+|  23
+|  24
+| -25
+| +twenty
+|  26
+|  27
+|  28
+| five
+| zz
+| checking file f
+| Hunk #2 FAILED at 22.
+| 1 out of 2 hunks FAILED
+| 1
+$ mkdir a b; echo one > a/x; echo two > b/x; echo old > a/gone; echo new > b/made; diff -ruN a b > p; mkdir w; cp a/* w; cd w; patch -p1 < ../p; ls; cat x made; patch -R -p1 < ../p; ls; cat x gone
+| patching file gone
+| patching file made
+| patching file x
+| made
+| x
+| two
+| new
+| patching file gone
+| patching file made
+| patching file x
+| gone
+| x
+| one
+| old
+$ mkdir -p s/t; echo 1 > s/t/x; printf -- '--- a/s/t/x\n+++ b/s/t/x\n@@ -1 +1 @@\n-1\n+2\n' > p; patch -p1 < p; cat s/t/x; patch -p2 -d s -R < p; cat s/t/x; patch -p9 < p; echo $?
+| patching file s/t/x
+| 2
+| patching file t/x
+| 1
+| can't find file to patch at input line 3
+| Perhaps you used the wrong -p or --strip option?
+| The text leading up to this was:
+| --------------------------
+| |--- a/s/t/x
+| |+++ b/s/t/x
+| --------------------------
+| File to patch: 
+| Skip this patch? [y] 
+| Skipping patch.
+| 1 out of 1 hunk ignored
+| 1
+$ printf 'a\nb' > f; printf 'a\nc' > g; diff -u f g > p; patch f p; od -An -c f; printf 'a\nb\n' > f; printf 'a\nb' > g; diff -u f g > p; patch f p; od -An -c f; patch -R f p; od -An -c f
+| patching file f
+|    a  \n   c
+| patching file f
+|    a  \n   b
+| patching file f
+|    a  \n   b  \n
+$ printf 'a\nb\nc\n' > f; printf 'a\nx\ny\nc\nd\n' > g; diff f g > p; cat p; patch f p; cmp f g; patch -R f p; cat f; echo hello | patch f; echo $?; patch f < /dev/null; echo $?; patch -i nosuch; echo $?
+| 2c2,3
+| < b
+| ---
+| > x
+| > y
+| 3a5
+| > d
+| patching file f
+| patching file f
+| a
+| b
+| c
+| patch: **** Only garbage was found in the patch input.
+| 2
+| 0
+| patch: **** Can't open patch file nosuch : No such file or directory
+| 2
+$ seq 5 > f; seq 5 | sed s/3/three/ > g; diff -u f g > p; patch -b f p; ls; tr '\n' ' ' < f.orig; patch -R -z .bak f p; ls; patch -o out f p; cat out | tr '\n' ' '; cmp f g; echo 'x
+> y' > f; patch -r rejected f p; echo $?; ls; patch -r - f p; echo $?
+| patching file f
+| f
+| f.orig
+| g
+| p
+| 1 2 3 4 5 patching file f
+| f
+| f.orig
+| g
+| p
+| patching file out (read from f)
+| 1 2 three 4 5 f g differ: byte 5, line 3
+| patching file f
+| Hunk #1 FAILED at 1.
+| 1 out of 1 hunk FAILED -- saving rejects to file rejected
+| 1
+| f
+| f.orig
+| g
+| out
+| p
+| rejected
+| patching file f
+| Hunk #1 FAILED at 1.
+| 1 out of 1 hunk FAILED
+| 1
+$ printf 'diff --git a/x b/y\nsimilarity index 100%%\nrename from x\nrename to y\ndiff --git a/n b/n\nnew file mode 100755\nindex 0000000..e69de29\n--- /dev/null\n+++ b/n\n@@ -0,0 +1 @@\n+hi\n' > p; echo 1 > x; patch -p1 < p; ls; ls -l n | cut -c1-10; cat y n
+| patching file y (renamed from x)
+| patching file n
+| n
+| p
+| y
+| -rwxr-xr-x
+| 1
+| hi
+$ seq 3 > f; printf -- '--- f\n+++ f\n@@ -1,3 +1,3 @@\n 1\n-2\n+two\n' > p; patch < p; echo $?; printf -- '--- f\n+++ f\n@@ -1,3 +1,3 @@\n 1\nxyz\n' > p; patch < p; echo $?; printf 'text before\n\n--- nosuch\n+++ nosuch\n@@ -1 +1 @@\n-1\n+2\n' | patch; echo $?
+| patching file f
+| Hunk #1 succeeded at 1 with fuzz 1.
+| 0
+| patching file f
+| patch: **** malformed patch at line 5: xyz
+|
+| 2
+| can't find file to patch at input line 5
+| Perhaps you should have used the -p or --strip option?
+| The text leading up to this was:
+| --------------------------
+| |text before
+| |
+| |--- nosuch
+| |+++ nosuch
+| --------------------------
+| File to patch: 
+| Skip this patch? [y] 
+| Skipping patch.
+| 1 out of 1 hunk ignored
+| 1
+$ printf 'a  b\nc\n' > f; printf -- '--- f\n+++ f\n@@ -1,2 +1,2 @@\n a b\n-c\n+d\n' > p; patch -l < p; cat f; printf 'x\r\ny\r\n' > c; printf -- '--- c\r\n+++ c\r\n@@ -1,2 +1,2 @@\r\n x\r\n-y\r\n+z\r\n' | patch; echo $?
+| patching file f
+| a  b
+| d
+| (Stripping trailing CRs from patch; use --binary to disable.)
+| patching file c
+| Hunk #1 FAILED at 1 (different line endings).
+| 1 out of 1 hunk FAILED -- saving rejects to file c.rej
+| 1
+$ printf -- '--- ../e\n+++ ../e\n@@ -0,0 +1 @@\n+1\n' | patch -p0; echo $?; test -e ../e; echo $?; patch --nosuch; echo $?; patch -p x; patch a b c; echo $?
+| Ignoring potentially dangerous file name ../e
+| can't find file to patch at input line 3
+| Perhaps you used the wrong -p or --strip option?
+| The text leading up to this was:
+| --------------------------
+| |--- ../e
+| |+++ ../e
+| --------------------------
+| File to patch: 
+| Skip this patch? [y] 
+| Skipping patch.
+| 1 out of 1 hunk ignored
+| 1
+| 1
+| patch: unrecognized option '--nosuch'
+| patch: Try 'patch --help' for more information.
+| 2
+| patch: **** strip count x is not a number
+| patch: c: extra operand
+| patch: Try 'patch --help' for more information.
+| 2
+$ export TZ=Europe/London; mkdir a b; echo new > b/made; diff -Nu a/made b/made | head -1; diff -ruN a b | sed 's/	.*//' > q; diff -ruN a b > p; cd a; patch -p1 < ../p; cat made; rm made; sed 's/ +0100$//; s/\.0*$//' ../p | patch -p1; cat made; patch -R -p1 < ../p; ls; patch -p1 < ../q
+| --- a/made	1970-01-01 01:00:00.000000000 +0100
+| patching file made
+| new
+| patching file made
+| new
+| patching file made
+| patching file made

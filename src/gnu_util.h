@@ -92,6 +92,15 @@ bool gnuQuoteCStyleTo(GnuBuf *out, const char *name, bool cStyle, bool escapeSpa
 /* DIR/NAME, with no second slash when DIR ends in one; malloc'd. */
 char *gnuPathJoin(const char *dir, const char *name);
 
+/* The MARKS X's of PATH before its last SUFFIX bytes become a name that nothing has, and that is made: a file, open for
+ * reading and writing (its descriptor), or a folder (0). GNU_TEMP_NAME only finds a name. -1 with errno. mkstemp would go
+ * past the PSCAL apps' own paths. */
+enum { GNU_TEMP_FILE, GNU_TEMP_FOLDER, GNU_TEMP_NAME };
+int gnuTemp(char *path, size_t suffix, size_t marks, int kind);
+
+/* At most 256 random bytes; false, with errno set, when the system has none. */
+bool gnuRandom(void *bytes, size_t size);
+
 /* gnulib's filevercmp, as `sort -V` and `ls -v` use it. */
 int gnuFilevercmp(const char *a, size_t al, const char *b, size_t bl);
 

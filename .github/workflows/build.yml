@@ -60,6 +60,9 @@ jobs:
           ./build/smallclue rsync --version
           ./build/smallclue ls --help || true
 
+      - name: Test the tools' output
+        run: python3 tests/run_tools.py build/smallclue
+
       - name: Test timeout
         run: ./test_timeout.sh ./build/smallclue
 

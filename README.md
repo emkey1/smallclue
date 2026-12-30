@@ -38,7 +38,10 @@ Functionally similar to BusyBox, `SmallCLUE` combines many common tools (like `l
 * **readlink** / **realpath**: Print symlink values or canonical names; GNU coreutils compatible (`-f -e -m`, realpath `-L -P -s -q -z --relative-to --relative-base`).
 * **install**: Copy files and set attributes (or create directories), like `make install`'s underlying tool.
 * **diff**: Compare files line by line; GNU diffutils compatible (normal, `-c`, `-u`, `-e`, `-n`, `-y`, `-r`, `-N`, `-x`, whitespace and case options).
-* **patch**: Apply a unified diff to files.
+* **patch**: Apply unified, git and normal diffs to files as GNU patch does: offsets and fuzz (`-F`), `-R`, `--dry-run`, `-p`, `-N`, `-b`/`-z`, `-o`, `-r`, `-d`, `-E`, `-l`, `-s`, `-t`, `-f`, `.rej` and `.orig` files, files made, removed and renamed. Not context diffs or ed scripts.
+* **mktemp**: Make a temporary file or directory; GNU coreutils compatible (`-d -u -q -p -t --suffix`).
+* **truncate**: Shrink or extend files to a size; GNU coreutils compatible (`-s` with `+ - < > / %`, `-r`, `-c`, `-o`).
+* **sync**: Write out what is still in memory, or only the files named (`-d`, `-f`).
 * **cmp**: Compare two files byte by byte; GNU diffutils compatible (`-b` `-l` `-s` `-i SKIP1[:SKIP2]` `-n` and SKIP operands with GNU number suffixes).
 * **dd**: Convert and copy a file; GNU coreutils compatible (every operand, conv, iflag/oflag and status value; GNU's report).
 * **od**: Dump files; GNU coreutils compatible (`-t a c d o u x f` with sizes and `z`, old options, `-A -j -N -w -v -S --endian`, traditional offsets).
@@ -66,12 +69,22 @@ Functionally similar to BusyBox, `SmallCLUE` combines many common tools (like `l
 * **tac**: Print files last record first; GNU coreutils compatible (`-b -r -s`, GNU's backward search and regex syntax).
 * **rev**: Reverse the characters of each line.
 * **fold**: Wrap lines; GNU coreutils compatible (`-b -s -w`, the obsolete `-NUM`).
-* **paste**: Merge corresponding lines of files side by side (`-d`, `-s`).
+* **paste**: Merge corresponding lines of files side by side; GNU coreutils compatible (`-d` with a list and escapes, `-s`, `-z`).
+* **join**: Join the lines of two sorted files on a field; GNU coreutils compatible (`-1 -2 -j -a -v -e -o -t -i -z`, `--header`, `--check-order`).
+* **shuf**: Shuffle lines, arguments (`-e`) or numbers (`-i LO-HI`); `-n`, `-r`, `-o`, `-z`.
+* **tsort**: Put what comes before in front of what comes after; GNU coreutils compatible, loops included.
+* **expand** / **unexpand**: Tabs to spaces and back; GNU coreutils compatible (`-t` with lists, `/N` and `+N`, `-i`, `-a`).
+* **column**: A list in columns, or with `-t` a table (`-s -o -N -R -H -d -l -L -c -x`), as util-linux has it.
+* **strings**: The printable characters in files (`-n -t -o -f -e -s -w`), as binutils has it.
+* **hexdump** / **hd**: util-linux's formats `-b -c -C -d -o -x` with `-n -s -v`; not `-e` and `-f`.
+* **xxd**: vim's hex dump and back (`-a -b -c -d -e -g -i -l -o -p -r -s -u`, `-n -C`).
+* **factor**: The prime factors of numbers up to 2^64.
 * **split**: Split a file into pieces; GNU coreutils compatible (`-l -b -C -n` in all forms, suffix widening, `-d -x -a -e -t --filter --verbose`).
 * **fmt**: Reflow text into filled paragraphs (`-w` width, default 75).
 * **awk**: Pattern scanning and processing language targeting the BusyBox awk feature set -- patterns/actions, `BEGIN`/`END`, range patterns, user-defined functions (arrays passed by reference, scalars by value), associative arrays (`for...in`, `delete`, multi-dimensional via `SUBSEP`), full expression grammar, `getline` (plain/`var`/`< file`/`cmd |`), `print`/`printf` with `>`/`>>`/`|` redirection, string functions (`length`, `substr`, `index`, `split`, `sub`, `gsub`, `match`, `sprintf`, `tolower`/`toupper`), math functions, `-F`/`-v`/`-f`/`-e` CLI options. Not implemented: gawk extensions (`asort`, `gensub`, `strftime`, bitwise functions, `switch`, coprocesses).
 * **comm**: Compare two sorted files line by line (`-1`/`-2`/`-3` to suppress columns).
-* **md5sum** / **sha1sum** / **sha256sum**: Compute or check cryptographic digests (`-c`).
+* **md5sum** / **sha1sum** / **sha224sum** / **sha256sum** / **sha384sum** / **sha512sum**: Compute or check cryptographic digests; GNU coreutils compatible (`-c`, `--tag`, `-z`, `--strict`, `--status`, `--quiet`, `--ignore-missing`, `-w`).
+* **cksum**: POSIX's CRC, or with `-a` one of the digests above.
 * **base64**: Base64 encode or decode (`-d`, `-i`, `-w`).
 * **expr**: Evaluate expressions (shell arithmetic/string idiom).
 * **printf**: Format and print data (standalone applet, not just a shell builtin).
@@ -102,8 +115,10 @@ Functionally similar to BusyBox, `SmallCLUE` combines many common tools (like `l
 * **top**: Show running processes sorted by %CPU (real `/proc`-based on Linux; shows PSCAL virtual processes on iOS/iPadOS).
 * **kill**: Send signals to processes.
 * **uptime**: Show app uptime since launch (use `-s` for system uptime).
-* **uname**: Print system information.
-* **id**: Print user identity information.
+* **uname** / **arch**: Print system information.
+* **nproc**: Print the number of processors (`--all`, `--ignore=N`).
+* **uuidgen**: Print a new random UUID.
+* **id** / **groups**: Print user identity information.
 * **date**: Print or set the system date and time.
 * **cal**: Display a calendar.
 * **clear** / **cls**: Clear the terminal screen.
@@ -117,6 +132,7 @@ Functionally similar to BusyBox, `SmallCLUE` combines many common tools (like `l
 * **time**: Measure command runtime (times external binaries, not just built-in applets, on Linux).
 * **timeout**: Run a command with a time limit (`-s SIGNAL`, `-k DURATION`, `-p`, `-f`, `-v`, and their long names).
 * **nohup**: Run a command immune to hangups.
+* **nice**: Run a command with another scheduling priority; in the PSCAL apps, whose commands are threads, with the app's own.
 * **git**: Built-in libgit2-backed git applet (currently supports: `init`, `clone` (including `--depth` shallow clones and `--recurse-submodules`), `submodule` (`init`/`update`/`status`/`sync`/`foreach`), `remote`, `fetch`, `ls-remote`, `pull`, `push`, `add`, `rm`, `mv`, `clean`, `commit`, `reset`, `restore`, `checkout`, `switch`, `config` (`--global`, `--local`, `--get`, `--get-all`, `--list`, set, `--add`, `--replace-all`, `--unset`, `--unset-all`), `symbolic-ref`, `rev-parse`, `rev-list`, `reflog`, `show-ref`, `ls-files`, `ls-tree`, `cat-file`, `status`, `branch` (list/create/delete/rename/copy/set-upstream/unset-upstream), `tag` (list/create/delete), `diff`, `log` (including `--graph` and `-p`/`--patch`), `show`, `merge`, `merge-base`, `rebase`, `stash`, `cherry-pick`, `cherry`, `revert`, `blame`, and `describe`). `-c key=value` sets a value for one command. Credentialed transports are supported: over HTTP(S) from `GIT_USERNAME` and `GIT_PASSWORD`, or `GIT_TOKEN`, and otherwise by asking on the terminal, unless `GIT_TERMINAL_PROMPT=0`; over SSH with an agent or an unencrypted default key, where libgit2 is built with SSH. A commit without a `user.name` and `user.email` is refused, as git refuses it when it cannot tell who you are.
 * **type**: Describe command names.
 * **xargs**: Build and execute command lines from standard input (`-n`, `-0`, `-I`, `-t`; quote/backslash-aware tokenization).

@@ -880,7 +880,9 @@ static void diffStamp(const Diff *d, const DiffFile *f, char *out, size_t n) {
         return;
     }
     strftime(a, sizeof(a), "%Y-%m-%d %H:%M:%S", &tm);
-    strftime(z, sizeof(z), "%z", &tm);
+    /* Not strftime's %z: macOS has the wrong one for times when a zone's standard time was another. */
+    const long minutes = tm.tm_gmtoff / 60, size = minutes < 0 ? -minutes : minutes;
+    snprintf(z, sizeof(z), "%c%02ld%02ld", minutes < 0 ? '-' : '+', size / 60 % 100, size % 60);
     snprintf(out, n, "%s.%09ld %s", a, (long)ts.tv_nsec, z);
 }
 

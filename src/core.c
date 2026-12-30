@@ -19,6 +19,16 @@
 #include "gnu_mode.h"
 #include "rmdir_app.h"
 #include "sum_app.h"
+#include "column_app.h"
+#include "expand_app.h"
+#include "hexdump_app.h"
+#include "join_app.h"
+#include "number_apps.h"
+#include "shuf_app.h"
+#include "strings_app.h"
+#include "temp_apps.h"
+#include "tsort_app.h"
+#include "xxd_app.h"
 #include "env_app.h"
 #include "stat_app.h"
 #include "touch_app.h"
@@ -1113,6 +1123,8 @@ static int smallclueNativeShCommand(int argc, char **argv);
 #endif
 static int smallclueUptimeCommand(int argc, char **argv);
 static int smallclueUnameCommand(int argc, char **argv);
+static int smallclueArchCommand(int argc, char **argv);
+static int smallclueGroupsCommand(int argc, char **argv);
 static int smallcluePingCommand(int argc, char **argv);
 static int smallclueMarkdownCommand(int argc, char **argv);
 static int smallclueCurlCommand(int argc, char **argv);
@@ -3885,6 +3897,28 @@ static const SmallclueApplet kSmallclueApplets[] = {
     {"od", smallclueOdCommand, "Dump files in octal/hex/decimal/character format"},
     {"seq", smallclueSeqCommand, "Print a sequence of numbers"},
     {"nl", smallclueNlCommand, "Number lines of files"},
+    {"arch", smallclueArchCommand, "Print the machine's architecture"},
+    {"cksum", smallclueCksumCommand, "Checksum and count the bytes of files"},
+    {"column", smallclueColumnCommand, "Format a list in columns, or a table"},
+    {"expand", smallclueExpandCommand, "Convert tabs to spaces"},
+    {"factor", smallclueFactorCommand, "Print the prime factors of numbers"},
+    {"groups", smallclueGroupsCommand, "Print the groups a user is in"},
+    {"hexdump", smallclueHexdumpCommand, "Display a file in hexadecimal, octal, decimal or ASCII"},
+    {"join", smallclueJoinCommand, "Join the lines of two sorted files on a field"},
+    {"mktemp", smallclueMktempCommand, "Create a temporary file or directory"},
+    {"nice", smallclueNiceCommand, "Run a command with another scheduling priority"},
+    {"nproc", smallclueNprocCommand, "Print the number of processors"},
+    {"sha224sum", smallclueSha224sumCommand, "Compute or check SHA-224 digests"},
+    {"sha384sum", smallclueSha384sumCommand, "Compute or check SHA-384 digests"},
+    {"sha512sum", smallclueSha512sumCommand, "Compute or check SHA-512 digests"},
+    {"shuf", smallclueShufCommand, "Shuffle lines"},
+    {"strings", smallclueStringsCommand, "Print the printable characters in files"},
+    {"sync", smallclueSyncCommand, "Write what is buffered to the disk"},
+    {"truncate", smallclueTruncateCommand, "Shrink or extend files to a size"},
+    {"tsort", smallclueTsortCommand, "Sort what has to come before what"},
+    {"unexpand", smallclueUnexpandCommand, "Convert spaces to tabs"},
+    {"uuidgen", smallclueUuidgenCommand, "Print a new UUID"},
+    {"xxd", smallclueXxdCommand, "Make a hex dump, or turn one back"},
     {"tac", smallclueTacCommand, "Concatenate and print files in reverse"},
     {"rev", smallclueRevCommand, "Reverse the characters of each line"},
     {"fold", smallclueFoldCommand, "Wrap each line to a given width"},
@@ -3922,6 +3956,9 @@ static const SmallclueApplet kSmallclueApplets[] = {
 #if defined(SMALLCLUE_WITH_EXSH)
     {"exsh", smallclueShCommand, "Run the PSCAL shell front end"},
     {"sh", smallclueShCommand, "Run the PSCAL shell front end"},
+#if defined(PSCAL_TARGET_IOS)
+    {"bash", smallclueShCommand, "Run the PSCAL shell front end"},
+#endif
 #elif defined(SMALLCLUE_WITH_SH)
     {"ash", smallclueNativeShCommand, "POSIX shell (BusyBox-ash compatible)"},
     {"sh", smallclueNativeShCommand, "POSIX shell (BusyBox-ash compatible)"},
@@ -4295,6 +4332,54 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
     {"nl", "nl [OPTION]... [FILE]...\n"
            "  Number lines; GNU coreutils compatible\n"
            "  -b/-h/-f a|t|n|pBRE, -v N, -i N, -l N, -n ln|rn|rz, -w N, -s STR, -p, -d CC"},
+    {"arch", "arch\n"
+            "  Print what uname -m prints"},
+    {"cksum", "cksum [-a TYPE] [-c] [FILE...]\n"
+             "  POSIX's CRC and the number of bytes, or with -a md5, sha1, sha224, sha256,\n"
+             "  sha384 or sha512; -c checks a list; GNU coreutils compatible"},
+    {"column", "column [-t] [-s SEP] [-o SEP] [-N NAMES] [-R COLUMNS] [-H COLUMNS] [-c WIDTH] [-x] [FILE...]\n"
+              "  Fill the width with a list, or with -t line up the fields of each line"},
+    {"expand", "expand [-i] [-t N|LIST] [FILE...]\n"
+              "  Tabs to spaces; GNU coreutils compatible"},
+    {"factor", "factor [-h] [NUMBER...]\n"
+              "  Prime factors, for numbers up to 2^64; -h prints powers as p^e"},
+    {"groups", "groups [USER...]\n"
+              "  Print the names of the groups that you or USER are in"},
+    {"hexdump", "hexdump [-bcCdoxv] [-n LENGTH] [-s OFFSET] [FILE...]\n"
+               "  -C: hexadecimal and ASCII side by side\n"
+               "  A format of one's own (-e) isn't supported; od -t has most of them"},
+    {"join", "join [-1 N] [-2 N] [-j N] [-a N] [-v N] [-e STR] [-o FORMAT] [-t CHAR] [-i] FILE1 FILE2\n"
+            "  Join lines with the same field; both files sorted on it; GNU coreutils compatible"},
+    {"mktemp", "mktemp [-d] [-u] [-q] [-p DIR] [-t] [--suffix=SUFF] [TEMPLATE]\n"
+              "  Create a file (-d: a directory) with a new name and print it;\n"
+              "  the last X's of TEMPLATE, three or more, are replaced; GNU coreutils compatible"},
+    {"nice", "nice [-n N] [COMMAND [ARG...]]\n"
+            "  Add N (default 10) to the niceness and run COMMAND, or print the niceness.\n"
+            "  In the PSCAL apps every command runs with the app's own priority"},
+    {"nproc", "nproc [--all] [--ignore=N]\n"
+             "  Print how many processors there are"},
+    {"sha224sum", "sha224sum [-c] [--tag] [FILE...]\n"
+                 "  -c verify against a checksums file"},
+    {"sha384sum", "sha384sum [-c] [--tag] [FILE...]\n"
+                 "  -c verify against a checksums file"},
+    {"sha512sum", "sha512sum [-c] [--tag] [FILE...]\n"
+                 "  -c verify against a checksums file"},
+    {"shuf", "shuf [-n COUNT] [-r] [-e ARG... | -i LO-HI | FILE]\n"
+            "  Print lines, arguments or numbers in a random order; GNU coreutils compatible"},
+    {"strings", "strings [-n N] [-t o|d|x] [-f] [-e ENCODING] [FILE...]\n"
+               "  Print the runs of at least N (default 4) printable characters"},
+    {"sync", "sync [-d] [-f] [FILE...]\n"
+            "  Write out everything that is still in memory, or only FILE"},
+    {"truncate", "truncate -s [+-<>/%]SIZE [-c] [-r FILE] FILE...\n"
+                "  Cut files off or extend them with zeros; GNU coreutils compatible"},
+    {"tsort", "tsort [FILE]\n"
+             "  Print a list in which the first of each pair of words comes before the second"},
+    {"unexpand", "unexpand [-a] [-t N|LIST] [FILE...]\n"
+                "  Spaces at the start of lines, or with -a all, to tabs; GNU coreutils compatible"},
+    {"uuidgen", "uuidgen [-r]\n"
+               "  Print a new random UUID"},
+    {"xxd", "xxd [-abdeipru] [-c COLS] [-g BYTES] [-l LEN] [-s SEEK] [INFILE [OUTFILE]]\n"
+           "  Hex dump; -p plain, -i as C, -b binary digits, -r back to bytes"},
     {"tac", "tac [FILE...]\n"
             "  Concatenate and print FILE/stdin with lines in reverse order"},
     {"rev", "rev [FILE...]\n"
@@ -4429,6 +4514,10 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
              "  Launch PSCAL shell front end"},
     {"sh", "sh\n"
            "  Launch PSCAL shell front end"},
+#if defined(PSCAL_TARGET_IOS)
+    {"bash", "bash\n"
+             "  Launch PSCAL shell front end"},
+#endif
 #elif defined(SMALLCLUE_WITH_SH)
     {"sh", "sh [-eiuxvnfCam] [-c command | script | -s] [args]\n"
            "  POSIX shell (BusyBox-ash compatible): pipelines, functions,\n"
@@ -19406,7 +19495,7 @@ void smallclueAppSetCommandRunner(int (*runner)(int argc, char **argv)) {
 
 static bool smallclueAppIsFrontend(const char *name) {
     static const char *const frontends[] = {
-        "aether", "clike", "dascal", "exsh", "pascal", "pscalasm", "pscald", "pscaljson2bc", "pscalvm", "rea", "sh",
+        "aether", "bash", "clike", "dascal", "exsh", "pascal", "pscalasm", "pscald", "pscaljson2bc", "pscalvm", "rea", "sh",
     };
     for (size_t i = 0; i < sizeof(frontends) / sizeof(frontends[0]); i++) {
         if (strcmp(name, frontends[i]) == 0) {
@@ -20261,6 +20350,54 @@ static int smallclueIdGroups(const struct passwd *pw, bool self,
     }
 }
 
+static int smallclueArchCommand(int argc, char **argv) {
+    if (argc > 1) {
+        const bool help = !strcmp(argv[1], "--help"), version = !strcmp(argv[1], "--version");
+        if (help) puts("Usage: arch [OPTION]...\nPrint machine architecture.");
+        else if (version) puts("arch (SmallCLUE) 9.4");
+        else fprintf(stderr, "arch: extra operand '%s'\nTry 'arch --help' for more information.\n", argv[1]);
+        return !help && !version;
+    }
+    char name[] = "uname", option[] = "-m";
+    char *of_uname[] = {name, option, NULL};
+    return smallclueUnameCommand(2, of_uname);
+}
+
+static int smallclueGroupsCommand(int argc, char **argv) {
+    if (argc > 1 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "--version"))) {
+        puts(argv[1][2] == 'h' ? "Usage: groups [OPTION]... [USERNAME]...\n"
+                                 "Print group memberships for each USERNAME or, if no USERNAME is specified, for\n"
+                                 "the current process (which may differ if the groups database has changed)."
+                               : "groups (SmallCLUE) 9.4");
+        return 0;
+    }
+    int status = 0;
+    int i = argc > 1 && !strcmp(argv[1], "--") ? 2 : 1;
+    const bool self = i >= argc;
+    do {
+        struct passwd *pw = self ? getpwuid(geteuid()) : getpwnam(argv[i]);
+        if (!pw && !self) {
+            fflush(stdout);
+            fprintf(stderr, "groups: '%s': no such user\n", argv[i]);
+            status = 1;
+            continue;
+        }
+        const gid_t primary = self ? getegid() : pw->pw_gid;
+        gid_t *groups = NULL;
+        const int count = smallclueIdGroups(pw, self, primary, &groups);
+        if (!self) printf("%s : ", argv[i]);
+        smallclueIdPrintGid(primary, true);
+        for (int k = 0; k < count; k++) {
+            if (groups[k] == primary) continue;
+            putchar(' ');
+            smallclueIdPrintGid(groups[k], true);
+        }
+        putchar('\n');
+        free(groups);
+    } while (++i < argc);
+    return status;
+}
+
 static int smallclueIdCommand(int argc, char **argv) {
     smallclueResetGetopt();
     bool want_u = false, want_g = false, want_G = false;
@@ -20336,8 +20473,10 @@ static int smallclueIdCommand(int argc, char **argv) {
         gid_t *groups = NULL;
         int n = smallclueIdGroups(pw, self, gid, &groups);
         if (n < 0) { fprintf(stderr, "id: cannot determine groups\n"); return 1; }
+        smallclueIdPrintGid(gid, names); /* The primary one comes first and once. */
         for (int i = 0; i < n; ++i) {
-            if (i) putchar(' ');
+            if (groups[i] == gid) continue;
+            putchar(' ');
             smallclueIdPrintGid(groups[i], names);
         }
         free(groups);

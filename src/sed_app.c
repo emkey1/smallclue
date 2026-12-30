@@ -1823,19 +1823,20 @@ static void sedEditInPlace(SedRun *r, const char *name, const char *suffix, bool
     char *tmpPath = (char *)gnuAlloc(tlen);
     snprintf(tmpPath, tlen, "%s/sedXXXXXX", dir);
     free(dir);
-    int fd = mkstemp(tmpPath);
+    int fd = gnuTemp(tmpPath, 0, 6, GNU_TEMP_FILE);
     if (fd < 0) {
         fprintf(stderr, "sed: couldn't open temporary file %s: %s\n", tmpPath, strerror(errno));
         free(tmpPath);
         r->status = 4;
         return;
     }
-    /* The edited file keeps the original's mode and, where allowed, owner. */
+    /* By its name: in the PSCAL apps no stream can be made of the task's descriptor. Then the file gets the original's
+     * mode and, where allowed, owner. */
+    FILE *tmp = fopen(tmpPath, "w");
     (void)fchown(fd, st.st_uid, st.st_gid);
     (void)fchmod(fd, st.st_mode & 07777);
-    FILE *tmp = fdopen(fd, "w");
+    close(fd);
     if (!tmp) {
-        close(fd);
         unlink(tmpPath);
         free(tmpPath);
         r->status = 4;

@@ -612,30 +612,13 @@ static void microRestoreEnvironment(MicroEnvBackup *backup) {
     memset(backup, 0, sizeof(*backup));
 }
 
-static bool microArgvHasConfigDir(int argc, char **argv) {
-    if (argc <= 1 || !argv) {
-        return false;
-    }
-    for (int i = 1; i < argc; ++i) {
-        const char *arg = argv[i];
-        if (!arg) {
-            continue;
-        }
-        if (strcmp(arg, "-config-dir") == 0) {
-            return true;
-        }
-        if (strncmp(arg, "-config-dir=", 12) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
+/* The folder for the settings comes first, where micro finds its home too. A -config-dir of the user's own comes after
+ * it, and the last one counts. */
 static char **microInjectConfigDirArgv(int argc, char **argv, const char *configDir, int *outArgc) {
     if (outArgc) {
         *outArgc = argc;
     }
-    if (argc <= 0 || !argv || !configDir || configDir[0] == '\0' || microArgvHasConfigDir(argc, argv)) {
+    if (argc <= 0 || !argv || !configDir || configDir[0] == '\0') {
         return NULL;
     }
     char **patched = (char **)calloc((size_t)argc + 3u, sizeof(char *));

@@ -442,7 +442,7 @@ static void lsSort(Ls *ls, LsFiles *fs) {
         return;
     }
     lsSortLs = ls;
-    qsort(fs->v, fs->n, sizeof(LsFile), lsCompare);
+    if (fs->n) qsort(fs->v, fs->n, sizeof(LsFile), lsCompare);
     lsSortLs = NULL;
 }
 

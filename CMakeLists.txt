@@ -482,6 +482,16 @@ set(SOURCES
     src/cat_app.c
     src/rmdir_app.c
     src/sum_app.c
+    src/column_app.c
+    src/expand_app.c
+    src/hexdump_app.c
+    src/join_app.c
+    src/number_apps.c
+    src/shuf_app.c
+    src/strings_app.c
+    src/temp_apps.c
+    src/tsort_app.c
+    src/xxd_app.c
     src/env_app.c
     src/stat_app.c
     src/touch_app.c

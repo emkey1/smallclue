@@ -6,6 +6,7 @@
 #include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <limits.h>
 #include <regex.h>
@@ -861,3 +862,33 @@ int smallclueThreadGetoptLong(int argc, char * const *argv, const char *opts,
     return c;
 }
 #endif /* PSCAL_TARGET_IOS */
+
+bool gnuRandom(void *bytes, size_t size) {
+#if defined(__APPLE__)
+    arc4random_buf(bytes, size); // iOS has no getentropy
+    return true;
+#else
+    return getentropy(bytes, size) == 0;
+#endif
+}
+
+int gnuTemp(char *path, size_t suffix, size_t marks, int kind) {
+    static const char letters[] = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    char *at = path + strlen(path) - suffix - marks;
+    for (int attempt = 0; attempt < 1000; attempt++) {
+        for (size_t done = 0; done < marks;) {
+            unsigned char bytes[32];
+            if (!gnuRandom(bytes, sizeof(bytes))) return -1;
+            for (size_t i = 0; i < sizeof(bytes) && done < marks; i++) {
+                if (bytes[i] < 248) at[done++] = letters[bytes[i] % 62];
+            }
+        }
+        struct stat st;
+        int made = kind == GNU_TEMP_FILE     ? open(path, O_RDWR | O_CREAT | O_EXCL, 0600)
+                   : kind == GNU_TEMP_FOLDER ? mkdir(path, 0700)
+                   : lstat(path, &st) != 0   ? (errno == ENOENT ? 0 : -1)
+                                             : (errno = EEXIST, -1);
+        if (made >= 0 || errno != EEXIST) return made;
+    }
+    return -1;
+}
