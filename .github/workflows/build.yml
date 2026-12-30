@@ -65,3 +65,6 @@ jobs:
 
       - name: Test waits
         run: ./test_waits.sh ./build/smallclue
+
+      - name: Test rsync
+        run: ./test_rsync.sh ./build/smallclue

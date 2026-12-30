@@ -7,11 +7,10 @@
       PSCAL's tree; nextvi's 4 sed patches were baked into commits on a
       dedicated `smallclue` branch of the fork rather than `master`, which
       carries an unrelated PSCAL snapshot).
-  - [ ] `openssh` — the one deliberately left out. Fetched as a release
-        tarball (not git) and patched by a dozen-plus sed/python edits (main
-        renames, musl include guards, showprogress/interrupted aliasing). A
-        fork means owning rebases onto upstream releases, including security
-        updates — decide if that upkeep is worth it before starting.
+  - [x] `openssh` — a submodule of the fork emkey1/openssh as well, with the
+        edits (main renames, musl include guards, showprogress/interrupted
+        aliasing) as commits on its branch `ish-aok-10.6`. Moving it to a new
+        upstream release, security updates included, is ours to do.
 - [x] **Make the standalone (non-PSCAL-nested) build less fragile.** CMake now
       self-generates the 4 static stub files that `setup_posix_env.sh` used to
       (only if absent, so root-built/PSCAL trees are untouched) and fails with
@@ -54,24 +53,13 @@
 
 ## Known bugs / behavior gaps
 
-- [x] **rsync `-c`/`--checksum` could hang indefinitely** (both ends block in
-      poll()). Mitigated in `third-party/openrsync/main.c`: `-c` without an
-      explicit `--timeout` now gets a bounded 60s default poll timeout
-      (`PSCAL_CHECKSUM_DEFAULT_TIMEOUT`), converting the hang into a clean
-      "poll: timeout" failure. `--timeout=N`/`--timeout=0` still override it.
-      This is a safety net, not a root-cause fix.
-  - [ ] **Bigger finding while testing the above:** the underlying bug isn't
-        foreign-peer-specific as previously documented/commented. Re-tested
-        the exact same-size/same-mtime/differing-content `-c` case
-        smallclue-to-smallclue (local socketpair, both ends this fork's
-        binary): single-file sync hangs (now bounded by the fix above);
-        directory sync (`-c -r`) fails immediately with "unexpected end of
-        file" instead of hanging at all. Corrected the stale
-        "confirmed working... fast, no hang" claim in fargs.c and README.
-        Root-causing the actual whole-file-checksum wire exchange (why it
-        breaks locally, not just against foreign/newer-protocol peers) is
-        unscoped here — needs a dedicated session with real protocol-level
-        debugging (packet tracing between the forked sender/receiver).
+- [x] **rsync `-c`/`--checksum` between two smallclues** hung with a single
+      file and failed with a folder. It works; `test_rsync.sh` tests both.
+- [ ] **rsync `-c` with a GNU rsync at the other end** fails: GNU's also wants a
+      checksum of each whole file, which openrsync doesn't send. `-c` without
+      a `--timeout` gets one of 60 seconds
+      (`PSCAL_CHECKSUM_DEFAULT_TIMEOUT` in `third-party/openrsync/main.c`), so
+      that it ends with "poll: timeout" and doesn't wait for ever.
 - [ ] Legacy rsync engine (`PSCALI_RSYNC_LEGACY=1`): remote
       `-u/-c/--include/--exclude/--delete` are not implemented in the scp
       bridge path.

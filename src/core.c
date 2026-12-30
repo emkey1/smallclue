@@ -1,7 +1,6 @@
 /*
- * NOTE: For iPadOS/iOS, every new smallclue applet must also be wired into
- * src/smallclue/integration.c and src/shell/builtins.c so exsh can invoke it.
- * See Docs/notes_smallclu_ios.md for the full checklist before landing changes.
+ * The apps' shell finds a tool by its name in kSmallclueApplets below. What else a new one needs is in PSCAL's
+ * Docs/notes_smallclu_ios.md.
  */
 #include "smallclue.h"
 #include "spawn.h"
