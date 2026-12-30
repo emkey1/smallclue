@@ -122,7 +122,7 @@ static bool splitClose(Split *s) {
         s->outPipe = NULL;
         if (st != 0 && st != -1) {
             if (WIFEXITED(st)) fprintf(stderr, "split: with FILE=%s, exit %d from command: %s\n", s->name, WEXITSTATUS(st), s->filter);
-            else fprintf(stderr, "split: with FILE=%s, signal %d from command: %s\n", s->name, WTERMSIG(st), s->filter);
+            else fprintf(stderr, "split: with FILE=%s, signal %d from command: %s\n", s->name, gnuSignalNumber(WTERMSIG(st)), s->filter);
             ok = false;
         }
     } else if (s->outFd >= 0) {

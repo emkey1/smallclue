@@ -1,4 +1,5 @@
 #include "micro_app.h"
+#include "gnu_util.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -2392,7 +2393,7 @@ static int microRunExternalWithOptionAlt(const char *candidate,
         return WEXITSTATUS(child_status);
     }
     if (WIFSIGNALED(child_status)) {
-        return 128 + WTERMSIG(child_status);
+        return 128 + gnuSignalNumber(WTERMSIG(child_status));
     }
     return 1;
 }

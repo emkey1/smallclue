@@ -27,6 +27,7 @@
  */
 
 #include "init_app.h"
+#include "gnu_util.h"
 #include "spawn.h"
 #include "utmp_rec.h"
 
@@ -196,7 +197,7 @@ static void initRunRc(void) {
         if (WIFEXITED(status) && WEXITSTATUS(status) != 0) {
             fprintf(stderr, "init: %s exited with status %d\n", rcPath, WEXITSTATUS(status));
         } else if (WIFSIGNALED(status)) {
-            fprintf(stderr, "init: %s terminated by signal %d\n", rcPath, WTERMSIG(status));
+            fprintf(stderr, "init: %s terminated by signal %d\n", rcPath, gnuSignalNumber(WTERMSIG(status)));
         }
     }
 }

@@ -98,4 +98,15 @@ int gnuFilevercmp(const char *a, size_t al, const char *b, size_t bl);
 /* write() until all N bytes are out, through EINTR; false on an error. */
 bool gnuWriteAll(int fd, const void *buf, size_t n);
 
+/* A signal as a number people read or type. Compiled into AOK-Workstation the
+ * constants are Darwin's and the numbers are Linux's; anywhere else they are
+ * the same thing. */
+#ifdef NLIBC_SIGNAL_NUMBERS
+static inline int gnuSignalNumber(int sig) { return nlibc_signal_number(sig); }
+static inline int gnuSignalFromNumber(int number) { return nlibc_signal_from_number(number); }
+#else
+static inline int gnuSignalNumber(int sig) { return sig; }
+static inline int gnuSignalFromNumber(int number) { return number; }
+#endif
+
 #endif /* SMALLCLUE_GNU_UTIL_H */

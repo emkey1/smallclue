@@ -745,7 +745,7 @@ static bool smallclueShouldAbort(int *out_status) {
     }
     if (allow_cooperative_sigtstp && pscalRuntimeConsumeSigtstp()) {
         if (out_status) {
-            *out_status = 128 + SIGTSTP;
+            *out_status = 128 + gnuSignalNumber(SIGTSTP);
         }
         if (dbg && *dbg) {
             fprintf(stderr, "[smallclue] abort via runtime SIGTSTP\n");
@@ -758,7 +758,7 @@ static bool smallclueShouldAbort(int *out_status) {
     int dying_signal = vprocCurrentDyingSignal();
     if (dying_signal > 0) {
         if (out_status) {
-            *out_status = 128 + dying_signal;
+            *out_status = 128 + gnuSignalNumber(dying_signal);
         }
         return true;
     }
@@ -774,7 +774,7 @@ static bool smallclueShouldAbort(int *out_status) {
         int signo = smallclueTakeTaskSignal(cur_pid);
         if (signo != 0) {
             if (out_status) {
-                *out_status = 128 + signo;
+                *out_status = 128 + gnuSignalNumber(signo);
             }
             if (dbg && *dbg) {
                 fprintf(stderr, "[smallclue] abort via vproc signal %d\n", signo);
@@ -813,7 +813,7 @@ static bool smallclueShouldAbort(int *out_status) {
             int signo = 0;
             if (sigwait(&watchset, &signo) == 0) {
                 if (out_status) {
-                    *out_status = 128 + signo;
+                    *out_status = 128 + gnuSignalNumber(signo);
                 }
                 sigprocmask(SIG_SETMASK, &oldset, NULL);
                 if (dbg && *dbg) {
@@ -6122,7 +6122,7 @@ static bool smallclueParseSignal(const char *spec, int *out) {
         if (errno != 0 || !end || *end != '\0' || val < 0 || val > NSIG) {
             return false;
         }
-        *out = (int)val;
+        *out = gnuSignalFromNumber((int)val);
         return true;
     }
     if (strncasecmp(spec, "SIG", 3) == 0) {
@@ -6461,7 +6461,7 @@ static void smallclueTimeoutTell(const SmallclueTimeoutOptions *options, int sig
             return;
         }
     }
-    fprintf(stderr, "timeout: sending signal %d to command '%s'\n", sig, command);
+    fprintf(stderr, "timeout: sending signal %d to command '%s'\n", gnuSignalNumber(sig), command);
 }
 
 #if defined(PSCAL_TARGET_IOS)
@@ -6610,7 +6610,7 @@ static int smallclueTimeoutCommand(int argc, char **argv) {
 #if defined(PSCAL_TARGET_IOS)
     pthread_cleanup_pop(0);
     if (killedBy != 0) {
-        return 128 + killedBy;
+        return 128 + gnuSignalNumber(killedBy);
     }
 #endif
     if (waitError != 0) {
@@ -6634,7 +6634,7 @@ static int smallclueTimeoutCommand(int argc, char **argv) {
         (void)raise(WTERMSIG(status));
     }
 #endif
-    return 128 + WTERMSIG(status);
+    return 128 + gnuSignalNumber(WTERMSIG(status));
 }
 
 static FILE *smallclueOpenTempFile(const char *tag) {
@@ -14709,7 +14709,7 @@ static int smallclueRunProgram(const char *who, const char *name, char **argv) {
             return 126;
         }
     }
-    return WIFSIGNALED(wait_status) ? 128 + WTERMSIG(wait_status) : WEXITSTATUS(wait_status);
+    return WIFSIGNALED(wait_status) ? 128 + gnuSignalNumber(WTERMSIG(wait_status)) : WEXITSTATUS(wait_status);
 }
 
 static int smallclueTimeRunCommand(int argc, char **argv) {
@@ -14945,14 +14945,14 @@ static int smallclueWatchCommand(int argc, char **argv) {
         } else if (WIFEXITED(sys_rc)) {
             status = WEXITSTATUS(sys_rc);
         } else if (WIFSIGNALED(sys_rc)) {
-            status = 128 + WTERMSIG(sys_rc);
+            status = 128 + gnuSignalNumber(WTERMSIG(sys_rc));
         } else {
             status = 1;
         }
 #endif
         fflush(stdout);
         if (status >= 128 && status < 128 + NSIG) {
-            int sig = status - 128;
+            int sig = gnuSignalFromNumber(status - 128);
             if (sig == SIGINT || sig == SIGTSTP || sig == SIGSTOP ||
                 sig == SIGTTIN || sig == SIGTTOU) {
                 goto watch_done;
@@ -23681,7 +23681,7 @@ int smallclueDispatchApplet(const SmallclueApplet *applet, int argc, char **argv
      * reader had gone too (SIGPIPE), the last flush's included: on Linux it would have died
      * there, so the status is the signal's. */
     int dyingSignal = vprocCurrentDyingSignal();
-    return dyingSignal > 0 ? 128 + dyingSignal : finishedStatus;
+    return dyingSignal > 0 ? 128 + gnuSignalNumber(dyingSignal) : finishedStatus;
 #else
     int appletStatus = gnuRunGuarded(applet->name, applet->entry, argc, argv);
 #endif

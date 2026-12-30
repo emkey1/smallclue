@@ -123,7 +123,7 @@ static void xargsReport(Xargs *x, int wstatus, const char *name) {
             x->status = XARGS_EXIT_NONZERO;
         }
     } else if (WIFSIGNALED(wstatus)) {
-        fprintf(stderr, "xargs: %s: terminated by signal %d\n", name, WTERMSIG(wstatus));
+        fprintf(stderr, "xargs: %s: terminated by signal %d\n", name, gnuSignalNumber(WTERMSIG(wstatus)));
         x->status = XARGS_EXIT_SIGNAL;
         x->fatal = true;
     }

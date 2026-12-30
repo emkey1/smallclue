@@ -263,7 +263,7 @@ static bool tarIoClose(Tar *t) {
         int st = pclose(io->pipe);
         io->pipe = NULL;
         if (st != 0 && st != -1) {
-            int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+            int code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + gnuSignalNumber(WTERMSIG(st));
             fprintf(stderr, "tar: Child returned status %d\n", code);
             fputs("tar: Error is not recoverable: exiting now\n", stderr);
             t->status = 2;

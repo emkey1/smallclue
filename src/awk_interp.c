@@ -1105,7 +1105,7 @@ static AwkValue awkCallBuiltin(AwkNode *call) {
         int rc = system(cmd);
         free(cmd);
 #endif
-        int code = WIFEXITED(rc) ? WEXITSTATUS(rc) : (WIFSIGNALED(rc) ? 128 + WTERMSIG(rc) : -1);
+        int code = WIFEXITED(rc) ? WEXITSTATUS(rc) : (WIFSIGNALED(rc) ? 128 + gnuSignalNumber(WTERMSIG(rc)) : -1);
         return awkValNum(code);
     }
     if (strcmp(name, "close") == 0) {
