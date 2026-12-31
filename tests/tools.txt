@@ -603,6 +603,208 @@ $ printf 'abc' > a; printf 'defg' > b; hexdump -C a b; hexdump -C -s 4 a b; hexd
 | 0000003
 | hexdump: failed to parse length: 'x': Invalid argument
 | 1
+$ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; hexdump -e '16/1 "%02x " "\n"' a; hexdump -v -e '/1 "%02x"' a; echo; hexdump -e '1/1 "%02x"' a; echo; hexdump -e '"%x\n"' -n 9 a
+| 68 65 6c 6c 6f 20 77 6f 72 6c 64 0a 00 01 ff 61
+| 62 63 64 65 66 67 68 69 6a 6b 6c 6d 6e 6f 70 71
+| 72 73 74 75 76 77 78 79 7a 30 31 32 33 34 35 36
+| 37 38 39                                       
+| 68656c6c6f20776f726c640a0001ff6162636465666768696a6b6c6d6e6f707172737475767778797a30313233343536373839
+| 68656c*
+| 6f20776f726c640a0001ff6162636465666768696a6b6c6d6e6f707172737475767778797a30313233343536373839
+| 6c6c6568
+| 6f77206f
+| 72
+$ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; hexdump -e '"%08.8_ax  " 8/1 "%02x " "  " 8/1 "%02x "' -e '"  |" 16/1 "%_p" "|\n"' a; hexdump -e '"%07.7_ax " 8/2 "%04x " "\n"' -e '"%07.7_Ax\n"' a; hexdump -e '"%_ao: " 4/1 "%03o " "\n"' -n 9 -s 3 a
+| 00000000  68 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 01 ff 61  |hello world....a|
+| 00000010  62 63 64 65 66 67 68 69  6a 6b 6c 6d 6e 6f 70 71  |bcdefghijklmnopq|
+| 00000020  72 73 74 75 76 77 78 79  7a 30 31 32 33 34 35 36  |rstuvwxyz0123456|
+| 00000030  37 38 39                                          |789|
+| 0000000 6568 6c6c 206f 6f77 6c72 0a64 0100 61ff
+| 0000010 6362 6564 6766 6968 6b6a 6d6c 6f6e 7170
+| 0000020 7372 7574 7776 7978 307a 3231 3433 3635
+| 0000030 3837 0039                              
+| 0000033
+| 3: 154 157 040 167
+| 7: 157 162 154 144
+| 13: 012            
+$ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; hexdump -e '4/4 "%d " "\n"' a; hexdump -e '2/8 "%016x " "\n"' a; hexdump -e '1/2 "%5d " 1/2 "%-6u|" "\n"' a; hexdump -e '1/2 "%x " 1/1 "%d" "\n"' a; hexdump -e '"%#x %+d % d %-8u|\n"' -n 16 a; hexdump -e '1/4 "%#010x|" 1/4 "%+-8d|" "\n"' -n 12 a; hexdump -e '1/8 "%d\n"' -e '1/4 "%u\n"' -n 8 a
+| 1819043176 1870078063 174353522 1644101888
+| 1701077858 1768449894 1835821930 1903193966
+| 1970566002 2037938038 842084474 909456435
+| 3749943   
+| 6f77206f6c6c6568 61ff01000a646c72
+| 6968676665646362 71706f6e6d6c6b6a
+| 7978777675747372 363534333231307a
+| 0000000000393837                 
+| 25960 27756 |
+|  8303 28535 |
+| 27762 2660  |
+|   256 25087 |
+| 25442 25956 |
+| 26470 26984 |
+| 27498 28012 |
+| 28526 29040 |
+| 29554 30068 |
+| 30582 31096 |
+| 12410 12849 |
+| 13363 13877 |
+| 14391 57    |
+| 6568 108
+| 6f6c 32
+| 6f77 114
+| 646c 10
+| 100 -1
+| 6261 99
+| 6564 102
+| 6867 105
+| 6b6a 108
+| 6e6d 111
+| 7170 114
+| 7473 117
+| 7776 120
+| 7a79 48
+| 3231 51
+| 3534 54
+| 3837 57
+| 0x6c6c6568 +1870078063  174353522 1644101888|
+| 0x6c6c6568|+1870078063|
+| 0x0a646c72|        |
+| 8031924123371070824
+| 1819043176
+$ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; hexdump -e '"%.5s|" "\n"' a; hexdump -e '3/3 "%s-" "\n"' a; hexdump -e '1/10 "%s\n"' a; hexdump -e '1/20 "%s|" "\n"' a; hexdump -e '1/4 "%.3s|"' -n 8 a; echo; hexdump -e '8/1 "%02X " "\t" 8/1 "%c" "\n"' -n 11 a
+| hello|
+|  worl|
+| d
+| |
+| abcde|
+| fghij|
+| klmno|
+| pqrst|
+| uvwxy|
+| z0123|
+| 45678|
+| 9|
+| hello wor-lo wor-wor-
+| ld
+| --abc-
+| defghijkl-ghijkl-jkl-
+| mnopqrstu-pqrstu-stu-
+| vwxyz0123-yz0123-123-
+| 456789-789--
+| hello worl
+| d
+|
+| fghijklmno
+| pqrstuvwxy
+| z012345678
+| 9
+| hello world
+| |
+| fghijklmnopqrstuvwxy|
+| z0123456789|
+| hel|o w|
+| 68 65 6C 6C 6F 20 77 6F	rld
+$ printf 'caf\303\251 \t\n\033\177' > u; hexdump -e '1/1 "%_c "' u; echo; hexdump -e '1/1 "%_u "' u; echo; hexdump -e '1/1 "%_p"' u; echo; hexdump -e '3/1 "%_u" "\n"' u; hexdump -e '1/1 "%3_u|" 1/1 "%-4_c|"' u; echo
+| c a f 303 251   \t \n 033 177 
+| c a f c3 a9   ht lf esc del 
+| caf.. ....
+| caf
+| c3a9 
+| htlfesc
+| del
+|   c|a   |  f|303 | a9|    | ht|\n  |esc|177 |
+$ printf '\0\0\200\077\0\0\0\0\0\0\360\077' > f; hexdump -e '1/4 "%f\n" 1/8 "%g\n"' f; hexdump -e '1/4 "%e "' f; echo; hexdump -e '1/8 "%12.3f|" "\n"' f
+| 1.000000
+| 1
+| 1.000000e+00 0.000000e+00 1.875000e+00 
+|        0.000|
+|        0.000|
+$ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; hexdump -e '2/1 "%02x  " "|\n"' -n 5 a; hexdump -e '4/1 "%02x:" "\n"' -n 7 a; hexdump -e '2/1 "%x" "|" 2/1 "%_ad:%d" "\n"' -n 5 a; hexdump -e '4/1 "%x" "\n" "end %_Ad of %_Ax\n"' -n 5 a; hexdump -e '2 / 1 "%x "' -n 3 a; echo; hexdump -e '1/1 "%02x_L[red] "' -n 3 a; echo; hexdump -e '1/1 "z\t\\"' -n 2 a; echo
+| 68  65 |
+| 6c  6c |
+| 6f     |
+| 68:65:6c:6c:
+| 6f:20:77:  :
+| 6865|2:1083:108
+| 6f|::
+| 68656c6c
+| 6f
+| end 5 of 5
+| 68 656c 
+| 68 65 6c 
+| z	\z	\
+$ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; hexdump -C -e '1/1 "%x "' -n 16 a; hexdump -b -e '"--\n"' -n 5 a; hexdump -bcdox -n 21 a; hexdump -s 100 a; hexdump -s 50 -n 0 a
+| 00000000  68 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 01 ff 61  |hello world....a|
+| 68 00000010
+| 0000000 150 145 154 154 157                                            
+| --
+| 0000005
+| 0000000 150 145 154 154 157 040 167 157 162 154 144 012 000 001 377 141
+| 0000000   h   e   l   l   o       w   o   r   l   d  \n  \0 001 377   a
+| 0000000   25960   27756   08303   28535   27762   02660   00256   25087
+| 0000000  062550  066154  020157  067567  066162  005144  000400  060777
+| 0000000    6568    6c6c    206f    6f77    6c72    0a64    0100    61ff
+| 0000010 142 143 144 145 146                                            
+| 0000010   b   c   d   e   f                                            
+| 0000010   25442   25956   00102                                        
+| 0000010  061542  062544  000146                                        
+| 0000010    6362    6564    0066                                        
+| 0000015
+| 0000033
+$ head -c 20 /dev/zero | hexdump; head -c 40 /dev/zero | hexdump -C; head -c 64 /dev/zero > z; printf xy >> z; hexdump -e '8/1 "%02x " "\n"' z; hexdump -v -e '4/1 "%u." "\n"' z | tail -n 2; hexdump -e '1/1 "%02x"' z; echo
+| 0000000 0000 0000 0000 0000 0000 0000 0000 0000
+| 0000010 0000 0000                              
+| 0000014
+| 00000000  00 00 00 00 00 00 00 00  00 00 00 00 00 00 00 00  |................|
+| *
+| 00000020  00 00 00 00 00 00 00 00                           |........|
+| 00000028
+| 00 00 00 00 00 00 00 00
+| *
+| 78 79                  
+| 0.0.0.0.
+| 120.121...
+| 00*
+| 7879
+$ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; printf '# a comment\n\n  "%%07.7_ax " 4/2 "%%04x " "\\n"\n"  text\\n"\n' > fmt; hexdump -f fmt -n 12 a; hexdump -f nosuch a; echo $?; hexdump --format '1/1 "%x."' -n 3 a; echo; hexdump -e '""' a; echo $?; hexdump nosuch; echo $?
+| 0000000 6568 6c6c 206f 6f77
+|   text
+| 0000008 6c72 0a64          
+|   text
+| hexdump: can't read nosuch: No such file or directory
+| 1
+| 68.65.6c.
+| 0
+| hexdump: nosuch: No such file or directory
+| hexdump: all input file arguments failed
+| 1
+$ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; for f in '"%q"' '16/1 "%02x " "\n' '1/3 "%d"' abc '2/2 "%x %x"' '"%%"' '1/2 "%hd "' '"%s"' '1/1 "%_az "' '1/2 "%c"' '1/4 "%_p"' '2/1"%x "' '1/16 "%f"'; do hexdump -e "$f" a; echo $?; done
+| hexdump: bad conversion character %q
+| 1
+| hexdump: bad format {16/1 "%02x " "\n}
+| 1
+| hexdump: bad byte count for conversion character d
+| 1
+| hexdump: bad format {abc}
+| 1
+| hexdump: byte count with multiple conversion characters
+| 1
+| hexdump: bad conversion character %%
+| 1
+| hexdump: bad conversion character %h
+| 1
+| hexdump: %s requires a precision or a byte count
+| 1
+| hexdump: bad conversion character %_az
+| 1
+| hexdump: bad byte count for conversion character c
+| 1
+| hexdump: bad byte count for conversion character _p
+| 1
+| hexdump: bad format {2/1"%x "}
+| 1
+| hexdump: bad byte count for conversion character f
+| 1
 
 # xxd
 

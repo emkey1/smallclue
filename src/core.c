@@ -4356,9 +4356,9 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
               "  Prime factors, for numbers up to 2^64; -h prints powers as p^e"},
     {"groups", "groups [USER...]\n"
               "  Print the names of the groups that you or USER are in"},
-    {"hexdump", "hexdump [-bcCdoxv] [-n LENGTH] [-s OFFSET] [FILE...]\n"
+    {"hexdump", "hexdump [-bcCdoxv] [-e FORMAT] [-f FILE] [-n LENGTH] [-s OFFSET] [FILE...]\n"
                "  -C: hexadecimal and ASCII side by side\n"
-               "  A format of one's own (-e) isn't supported; od -t has most of them"},
+               "  -e: a format of one's own, such as '16/1 \"%02x \" \"\\n\"'"},
     {"join", "join [-1 N] [-2 N] [-j N] [-a N] [-v N] [-e STR] [-o FORMAT] [-t CHAR] [-i] FILE1 FILE2\n"
             "  Join lines with the same field; both files sorted on it; GNU coreutils compatible"},
     {"mktemp", "mktemp [-d] [-u] [-q] [-p DIR] [-t] [--suffix=SUFF] [TEMPLATE]\n"
