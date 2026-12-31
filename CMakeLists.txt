@@ -460,95 +460,22 @@ list(APPEND OPENSSH_SOURCES
     third-party/openssh/platform-pledge.c
 )
 
+# smallclue's own sources. sources.txt is the one list of them, shared with
+# build_smallclue.sh and setup_ish_env.sh. Those that depend on an option or on
+# a third-party tree are added here and in the scripts.
+set(SMALLCLUE_SOURCE_LIST ${CMAKE_CURRENT_SOURCE_DIR}/sources.txt)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${SMALLCLUE_SOURCE_LIST})
+file(STRINGS ${SMALLCLUE_SOURCE_LIST} SMALLCLUE_OWN_SOURCES REGEX "^src/")
+set(SMALLCLUE_SH_SOURCES ${SMALLCLUE_OWN_SOURCES})
+list(FILTER SMALLCLUE_SH_SOURCES INCLUDE REGEX "^src/shell/")
+list(FILTER SMALLCLUE_OWN_SOURCES EXCLUDE REGEX "^src/shell/")
+
 set(SOURCES
-    src/main.c
-    src/core.c
-    src/spawn.c
+    ${SMALLCLUE_OWN_SOURCES}
     src/openrsync_app.c
-    src/micro_app.c
-    src/micro_main_stub.c
-    src/nextvi_app.c
-    src/openssh_app.c
     src/openssh_globals.c
-    src/vproc_test_app.c
-    src/runtime_support.c
-    src/runtime_stubs_extra.c
     src/openssh_stubs.c
     src/openssh_shim.c
-    src/tar_app.c
-    src/gzip_app.c
-    src/sed_app.c
-    src/stty_app.c
-    src/ln_app.c
-    src/gnu_util.c
-    src/du_app.c
-    src/cat_app.c
-    src/rmdir_app.c
-    src/sum_app.c
-    src/column_app.c
-    src/expand_app.c
-    src/hexdump_app.c
-    src/join_app.c
-    src/number_apps.c
-    src/shuf_app.c
-    src/strings_app.c
-    src/temp_apps.c
-    src/tsort_app.c
-    src/xxd_app.c
-    src/env_app.c
-    src/stat_app.c
-    src/touch_app.c
-    src/tr_app.c
-    src/uniq_app.c
-    src/ls_app.c
-    src/chmod_app.c
-    src/date_app.c
-    src/cp_app.c
-    src/grep_app.c
-    src/find_app.c
-    src/xargs_app.c
-    src/sort_app.c
-    src/tail_app.c
-    src/head_app.c
-    src/rm_app.c
-    src/readlink_app.c
-    src/checksum_app.c
-    src/diff_app.c
-    src/patch_app.c
-    src/printf_app.c
-    src/expr_app.c
-    src/chown_app.c
-    src/chroot_app.c
-    src/base64_app.c
-    src/nohup_app.c
-    src/cmp_app.c
-    src/init_app.c
-    src/utmp_rec.c
-    src/ps_app.c
-    src/who_app.c
-    src/login_apps.c
-    src/tput_app.c
-    src/free_app.c
-    src/ip_app.c
-    src/ifconfig_app.c
-    src/net_snapshot.c
-    src/mount_app.c
-    src/dd_app.c
-    src/od_app.c
-    src/seq_app.c
-    src/nl_app.c
-    src/tac_app.c
-    src/rev_app.c
-    src/fold_app.c
-    src/paste_app.c
-    src/split_app.c
-    src/fmt_app.c
-    src/comm_app.c
-    src/awk_lexer.c
-    src/awk_parser.c
-    src/awk_value.c
-    src/awk_interp.c
-    src/awk_app.c
     ${NEXTVI_SOURCES}
     ${OPENSSH_SOURCES}
     ${OPENRSYNC_ROOT}/blocks.c
@@ -692,18 +619,7 @@ else()
     # interpreter with no PSCAL VM dependency.
     add_definitions(-DSMALLCLUE_WITH_SH)
     list(APPEND SOURCES
-        src/shell/lexer.c
-        src/shell/parser.c
-        src/shell/ast.c
-        src/shell/sh_utils.c
-        src/shell/sh_var.c
-        src/shell/sh_astcopy.c
-        src/shell/sh_expand.c
-        src/shell/sh_arith.c
-        src/shell/sh_exec.c
-        src/shell/sh_builtins.c
-        src/shell/sh_lineedit.c
-        src/shell/sh_main.c
+        ${SMALLCLUE_SH_SOURCES}
     )
 endif()
 

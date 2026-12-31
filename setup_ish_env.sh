@@ -834,8 +834,8 @@ if [ "$SMALLCLUE_WITH_LIBGIT2" = "1" ]; then
 fi
 
 # 4. Compile smallclue
-# The list is build_smallclue.sh's: an applet moved into its own file must be
-# added in both, or this link fails on its undefined smallclue*Command.
+# smallclue's own files, the list that CMakeLists.txt and build_smallclue.sh read.
+SMALLCLUE_SOURCES=$(grep '^src/' sources.txt)
 NEXTVI_DEFS=""
 if [ "$NEXTVI_DIRECT_MODE" = "1" ]; then
     NEXTVI_DEFS="-DSMALLCLUE_NEXTVI_DIRECT=1"
@@ -850,99 +850,14 @@ echo "Compiling smallclue (iSH/32-bit static)..."
 "${CC_CMD[@]}" "${TARGET_CFLAGS[@]}" "${TARGET_LDFLAGS[@]}" -static -std=c99 -D_POSIX_C_SOURCE=200809L -D_XOPEN_SOURCE=700 -D_GNU_SOURCE -DSMALLCLUE_WITH_SH ${NEXTVI_DEFS} ${DVTM_DEFS} ${LIBGIT2_DEFS} \
     ${LIBGIT2_INCLUDES} \
     -I. -Isrc ${OPENSSH_CPPFLAGS} ${OPENSSH_LDFLAGS} -lpthread \
-    src/main.c \
-    src/core.c \
-    src/spawn.c \
-    src/runtime_support.c \
-    src/micro_app.c \
-    src/micro_main_stub.c \
+    ${SMALLCLUE_SOURCES} \
     src/dvtm_app.c \
-    src/nextvi_app.c \
     ${NEXTVI_SRC} \
     ${OPENSSH_SRC} \
     ${OPENSSH_OBJS} \
     ${DVTM_OBJS} \
-    src/openssh_app.c \
-    src/vproc_test_app.c \
-    src/shell/lexer.c \
-    src/shell/parser.c \
-    src/shell/ast.c \
-    src/shell/sh_utils.c \
-    src/shell/sh_var.c \
-    src/shell/sh_astcopy.c \
-    src/shell/sh_expand.c \
-    src/shell/sh_arith.c \
-    src/shell/sh_exec.c \
-    src/shell/sh_builtins.c \
-    src/shell/sh_lineedit.c \
-    src/shell/sh_main.c \
     ${OPENSSH_SHIM} \
-    src/runtime_stubs_extra.c \
-    src/awk_lexer.c \
-    src/awk_parser.c \
-    src/awk_value.c \
-    src/awk_interp.c \
-    src/awk_app.c \
-    src/base64_app.c \
-    src/checksum_app.c \
-    src/chown_app.c \
-    src/chroot_app.c \
-    src/cmp_app.c \
-    src/init_app.c \
-    src/tput_app.c \
-    src/free_app.c \
-    src/ip_app.c \
-    src/ifconfig_app.c \
-    src/net_snapshot.c \
-    src/mount_app.c \
-    src/comm_app.c \
-    src/dd_app.c \
-    src/diff_app.c \
-    src/expr_app.c \
-    src/fmt_app.c \
-    src/fold_app.c \
     src/git_app.c \
-    src/gnu_util.c \
-    src/gzip_app.c \
-    src/nl_app.c \
-    src/nohup_app.c \
-    src/od_app.c \
-    src/paste_app.c \
-    src/patch_app.c \
-    src/printf_app.c \
-    src/readlink_app.c \
-    src/rev_app.c \
-    src/seq_app.c \
-    src/split_app.c \
-    src/tac_app.c \
-    src/tar_app.c \
-    src/cat_app.c \
-    src/chmod_app.c \
-    src/cp_app.c \
-    src/date_app.c \
-    src/du_app.c \
-    src/env_app.c \
-    src/find_app.c \
-    src/grep_app.c \
-    src/head_app.c \
-    src/ln_app.c \
-    src/ls_app.c \
-    src/rm_app.c \
-    src/rmdir_app.c \
-    src/sed_app.c \
-    src/sort_app.c \
-    src/stat_app.c \
-    src/stty_app.c \
-    src/sum_app.c \
-    src/tail_app.c \
-    src/touch_app.c \
-    src/tr_app.c \
-    src/uniq_app.c \
-    src/ps_app.c \
-    src/who_app.c \
-    src/login_apps.c \
-    src/xargs_app.c \
-    src/utmp_rec.c \
     ${OPENSSH_LIBS} \
     ${DVTM_LIBS} \
     ${LIBGIT2_LIBS} \
