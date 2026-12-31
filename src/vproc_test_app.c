@@ -212,6 +212,23 @@ int pscalVprocTestChildMain(int argc, char **argv) {
             }
         }
         return 93;
+    } else if (mode && strcmp(mode, "sftpserver") == 0) {
+        /* Just enough of a server for sftp to start and take its local commands: version 3, and "/"
+         * for the first path it asks for. */
+        static const unsigned char reply[] = {
+            0, 0, 0, 5, 2, 0, 0, 0, 3,
+            0, 0, 0, 23, 104, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, '/', 0, 0, 0, 1, '/', 0, 0, 0, 0 };
+        (void)argc;
+        (void)argv;
+        if (write(STDOUT_FILENO, reply, sizeof(reply)) != (ssize_t)sizeof(reply)) {
+            return 94;
+        }
+        unsigned char sink[256];
+        ssize_t rd;
+        do {
+            rd = read(STDIN_FILENO, sink, sizeof(sink));
+        } while (rd > 0 || (rd < 0 && errno == EINTR));
+        return 0;
     }
     return 0;
 }
