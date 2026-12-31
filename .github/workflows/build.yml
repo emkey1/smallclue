@@ -71,3 +71,49 @@ jobs:
 
       - name: Test rsync
         run: ./test_rsync.sh ./build/smallclue
+
+  # The two scripts that build smallclue without CMakeLists.txt. They are kept in step with it by hand but for sources.txt,
+  # and nothing else here runs them. On Debian's current release, whose gcc and static OpenSSL ask more than Ubuntu's.
+  scripts:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - script: build_smallclue.sh
+            packages: libssl-dev zlib1g-dev libzstd-dev libncurses-dev
+          - script: setup_ish_env.sh   # a 32-bit program, and a root filesystem around it
+            packages: gcc-multilib libc6-dev:i386 zlib1g-dev:i386 libncurses-dev:i386 libcrypt-dev:i386
+    name: ${{ matrix.script }}
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    timeout-minutes: 30
+    steps:
+      - name: Install dependencies
+        run: |
+          dpkg --add-architecture i386
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            autoconf automake ca-certificates cmake curl file gcc git make ninja-build perl pkg-config python3 \
+            ${{ matrix.packages }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      # The checkout belongs to another user than the container's root.
+      - name: Let git read the checkout
+        run: git config --global --add safe.directory '*'
+
+      - name: Build
+        env:
+          AUTO_INSTALL_DEPS: 0   # what is missing above should fail, not be installed
+        run: ./${{ matrix.script }}
+
+      - name: Test the tools' output
+        run: |
+          ./smallclue ssh -V 2>&1 | grep '^OpenSSH_'
+          python3 tests/run_tools.py ./smallclue
+
+      - name: Test rsync
+        if: matrix.script == 'build_smallclue.sh'   # the other one builds none
+        run: ./test_rsync.sh ./smallclue
