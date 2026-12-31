@@ -7031,9 +7031,11 @@ static void smallclueSanitizeAndPrintEx(const char *data, size_t len, FILE *out,
 /* What begins at s, in a line of len bytes: how many bytes it is, and (in *width) the columns it takes at column col.
  * An escape sequence takes none: that is a CSI such as a colour's, a string such as OSC 8's link up to its BEL or
  * ESC \\, or ESC and one character. Without raw it is shown as ^[ and the rest of it as text. */
-static size_t pagerNextCell(const char *s, size_t len, bool raw, size_t col, size_t *width) {
+static size_t pagerNextCell(const char *s, size_t len, const PagerBuffer *buffer, size_t col, size_t *width) {
     const unsigned char *u = (const unsigned char *)s;
+    const bool raw = buffer->raw_mode;
     *width = 0;
+    if (u[0] == MD_MARK && buffer->sgr_marks && len > 1 && markdownSgrForMark(s[1])) return MD_MARK_LEN;
     if (u[0] == 0x1b && raw) {
         size_t i = 1;
         if (len < 2) return len;
@@ -7073,70 +7075,148 @@ static size_t pagerNextCell(const char *s, size_t len, bool raw, size_t col, siz
     return n;
 }
 
-static size_t pagerLineWidth(const char *line, bool raw) {
-    size_t width = 0, len = strlen(line);
-    for (size_t i = 0; i < len;) {
-        size_t w;
-        i += pagerNextCell(line + i, len - i, raw, width, &w);
-        width += w;
-    }
-    return width;
+/* An escape sequence that ends or begins a colour or a link, for text that isn't shown itself. The others, such as the
+ * CSI K of grep's colours, would change what is on the screen by then. */
+static bool pagerIsStyle(const PagerBuffer *buffer, const char *s, size_t n) {
+    if (s[0] == MD_MARK) return buffer->sgr_marks && n == MD_MARK_LEN;
+    return buffer->raw_mode && s[0] == 0x1b && n > 2 && (s[1] == ']' || (s[1] == '[' && s[n - 1] == 'm'));
 }
 
-/* less -S: a line that is too long ends at the edge of the screen, with a > there. The escape sequences behind the
- * edge still go out, since they end the colours and the links that began before it. */
-static void pagerPrintChopped(const char *line, bool raw, bool colour_ok, size_t cols) {
-    size_t len = strlen(line), width = 0, i = 0;
-    const bool chop = cols > 1 && pagerLineWidth(line, raw) > cols;
+static void pagerPrintCell(const PagerBuffer *buffer, const char *s, size_t n, bool colour) {
+    if (buffer->raw_mode) fwrite(s, 1, n, stdout);
+    else smallclueSanitizeAndPrintEx(s, n, stdout, buffer->sgr_marks, colour);
+}
+
+/* A place in the text: a line, and which of the rows that it takes on the screen. */
+typedef struct {
+    size_t line, row;
+} PagerPlace;
+
+/* Goes one cell on in a line that wraps at cols. A tab ends at the edge at the latest. */
+static size_t pagerStep(const PagerBuffer *buffer, const char *s, size_t len, size_t cols, size_t *col, size_t *row) {
+    size_t width;
+    size_t n = pagerNextCell(s, len, buffer, *col, &width);
+    if (*s == '\t' && *col < cols && width > cols - *col) width = cols - *col;
+    if (width && *col && *col + width > cols) {
+        (*row)++;
+        *col = 0;
+        if (*s == '\t') width = cols < 8 ? cols : 8;
+    }
+    *col += width;
+    return n;
+}
+
+static size_t pagerLineRows(const PagerBuffer *buffer, size_t index, size_t cols) {
+    if (buffer->chop_lines) return 1;
+    bool had_newline = false;
+    char *line = pagerReadLogicalLine(buffer, index, &had_newline);
+    size_t col = 0, row = 0, len = line ? strlen(line) : 0;
+    for (size_t i = 0; i < len;) i += pagerStep(buffer, line + i, len - i, cols, &col, &row);
+    free(line);
+    return row + 1;
+}
+
+/* Prints the rows of a line from `first` on, `most` at most, and returns how many the line has. `target` in it, if any,
+ * is marked. The terminal wraps, so that a long line can be copied from it in one piece. */
+static size_t pagerPrintRows(const PagerBuffer *buffer, const char *line, size_t first, size_t most, size_t cols,
+                             const char *target, bool colour_ok) {
+    const bool colour = buffer->sgr_marks && colour_ok;
+    const char *hit = target && *target && colour_ok ? strstr(line, target) : NULL;
+    const char *hit_end = hit ? hit + strlen(target) : NULL;
+    size_t col = 0, row = 0, len = strlen(line);
+    for (size_t i = 0; i < len;) {
+        const char *cell = line + i;
+        size_t from = col, before = row;
+        size_t n = pagerStep(buffer, cell, len - i, cols, &col, &row);
+        const bool shown = row >= first && row - first < most;
+        if (row != before) {
+            /* What takes two columns doesn't begin in the last one. */
+            for (; shown && before >= first && from < cols; from++) fputc(' ', stdout);
+            from = 0;
+        }
+        if (cell == hit) fputs("\x1b[7m", stdout);
+        if (*cell == '\t') {
+            for (; shown && from < col; from++) fputc(' ', stdout);
+        } else if (pagerIsStyle(buffer, cell, n) ||
+                   /* At the edge a CSI K would take the last character with it. */
+                   (shown && !(buffer->raw_mode && *cell == 0x1b && col >= cols && cell[n - 1] == 'K'))) {
+            pagerPrintCell(buffer, cell, n, colour);
+        }
+        i += n;
+        if (hit && line + i >= hit_end) {
+            fputs("\x1b[0m", stdout);
+            hit = NULL;
+        }
+    }
+    return row + 1;
+}
+
+/* less -S: a line that is too long ends at the edge of the screen, with a > there. */
+static void pagerPrintChopped(const PagerBuffer *buffer, const char *line, bool colour_ok, size_t cols) {
+    size_t len = strlen(line), width = 0, w;
+    for (size_t i = 0; i < len; width += w) i += pagerNextCell(line + i, len - i, buffer, width, &w);
+    const bool chop = cols > 1 && width > cols;
     bool cut = false;
-    while (i < len) {
-        size_t w;
-        size_t n = pagerNextCell(line + i, len - i, raw, width, &w);
+    width = 0;
+    for (size_t i = 0; i < len;) {
+        size_t n = pagerNextCell(line + i, len - i, buffer, width, &w);
         if (chop && !cut && width + w > cols - 1) {
             cut = true;
             while (width++ < cols - 1) fputc(' ', stdout);
             fputs(colour_ok ? "\x1b[7m>\x1b[27m" : ">", stdout);
         }
-        if (!cut && !raw) {
-            smallclueSanitizeAndPrintEx(line + i, n, stdout, false, false);
-        } else if (!cut || line[i] == '\x1b') {
-            fwrite(line + i, 1, n, stdout);
-        }
+        if (!cut || pagerIsStyle(buffer, line + i, n)) pagerPrintCell(buffer, line + i, n, buffer->sgr_marks && colour_ok);
         width += w;
         i += n;
     }
 }
 
-/* less -F: all of the input fits on one screen. Lines that are cut take one row each, others as many as they wrap to. */
-static bool pagerFitsOneScreen(PagerBuffer *buffer, int page_rows, int cols) {
-    /* One line more than fits, since only the end of the input tells that there is none. */
-    if (pagerBufferFill(buffer, (size_t)page_rows + 1) != 0 || !buffer->source_done) return false;
-    size_t rows = 0;
-    for (size_t i = 0; i < buffer->line_count && rows <= (size_t)page_rows; i++) {
-        bool had_newline = false;
-        char *line = pagerReadLogicalLine(buffer, i, &had_newline);
-        size_t width = line && !buffer->chop_lines ? pagerLineWidth(line, buffer->raw_mode) : 0;
-        rows += width > (size_t)cols ? (width + (size_t)cols - 1) / (size_t)cols : 1;
-        free(line);
-    }
-    return rows <= (size_t)page_rows;
+/* Whether there is nothing at `place` or behind it. This reads on until it is known. */
+static bool pagerAtEnd(PagerBuffer *buffer, PagerPlace place) {
+    pagerBufferFill(buffer, place.line + 1);
+    return place.line >= buffer->line_count;
 }
 
-static void pagerRenderPage(const PagerBuffer *buffer, size_t start, int page_rows, const char *highlight_target) {
+/* Goes n rows on, or to the end; returns how many it went. */
+static size_t pagerForward(PagerBuffer *buffer, PagerPlace *place, size_t n, size_t cols) {
+    size_t gone = 0;
+    while (gone < n && !pagerAtEnd(buffer, *place)) {
+        size_t rows = pagerLineRows(buffer, place->line, cols);
+        size_t left = rows > place->row ? rows - place->row : 1;
+        if (left > n - gone) {
+            place->row += n - gone;
+            return n;
+        }
+        gone += left;
+        place->line++;
+        place->row = 0;
+    }
+    return gone;
+}
+
+static void pagerBack(const PagerBuffer *buffer, PagerPlace *place, size_t n, size_t cols) {
+    while (n && (place->line || place->row)) {
+        if (!place->row) place->row = pagerLineRows(buffer, --place->line, cols);
+        size_t step = n < place->row ? n : place->row;
+        place->row -= step;
+        n -= step;
+    }
+}
+
+/* less -F: all of the input fits on one screen. */
+static bool pagerFitsOneScreen(PagerBuffer *buffer, int page_rows, size_t cols) {
+    PagerPlace place = {0, 0};
+    pagerForward(buffer, &place, (size_t)page_rows, cols);
+    return pagerAtEnd(buffer, place) && !buffer->source_failed;
+}
+
+static void pagerRenderPage(PagerBuffer *buffer, PagerPlace place, int page_rows, size_t cols, const char *highlight_target) {
     if (!buffer || !buffer->file || !buffer->offsets) {
         return;
     }
-    if (page_rows < 1 && page_rows != PAGER_WHOLE) {
-        page_rows = 1;
-    }
-    /* Two questions, and they are not the same one. colour_ok is whether this
-     * terminal takes SGR at all, and it gates the reverse video that marks the
-     * picked link below. colour is that AND "this buffer is a markdown render",
-     * because only those carry markers worth expanding. The two agree for every
-     * md view today -- the md pager always arms sgr_marks -- but the picker's
-     * highlight is not a marker expansion and must not borrow that reason. */
-    bool colour_ok = smallclueColourWanted();
-    bool colour = buffer->sgr_marks && colour_ok;
+    /* Whether this terminal takes SGR at all. It gates the reverse video that
+     * marks the picked link, and the markers of a markdown render. */
+    const bool colour_ok = smallclueColourWanted();
     if (page_rows == PAGER_WHOLE) {
         page_rows = INT_MAX; /* It all fits: it goes where the cursor is, and stays there. */
     } else if (isatty(STDOUT_FILENO)) {
@@ -7144,72 +7224,24 @@ static void pagerRenderPage(const PagerBuffer *buffer, size_t start, int page_ro
     } else {
         fputc('\n', stdout);
     }
-    size_t end = start + (size_t)page_rows;
-    if (end > buffer->line_count) {
-        end = buffer->line_count;
-    }
-    for (size_t i = start; i < end; ++i) {
+    for (size_t left = (size_t)page_rows; left && !pagerAtEnd(buffer, place); place.line++, place.row = 0) {
         bool had_newline = false;
-        char *line = pagerReadLogicalLine(buffer, i, &had_newline);
+        char *line = pagerReadLogicalLine(buffer, place.line, &had_newline);
         if (!line) {
             continue;
         }
-        if (highlight_target && *highlight_target) {
-            char *hit = strstr(line, highlight_target);
-            if (hit) {
-                size_t prefix_len = (size_t)(hit - line);
-                if (buffer->raw_mode) {
-                    fwrite(line, 1, prefix_len, stdout);
-                } else {
-                    smallclueSanitizeAndPrintEx(line, prefix_len, stdout, buffer->sgr_marks, colour);
-                }
-                if (colour_ok) {
-                    fputs("\x1b[7m", stdout);
-                }
-                if (buffer->raw_mode) {
-                    fwrite(hit, 1, strlen(highlight_target), stdout);
-                } else {
-                    smallclueSanitizeAndPrintEx(hit, strlen(highlight_target), stdout, buffer->sgr_marks, colour);
-                }
-                if (colour_ok) {
-                    fputs("\x1b[0m", stdout);
-                }
-                if (buffer->raw_mode) {
-                    fputs(hit + strlen(highlight_target), stdout);
-                } else {
-                    smallclueSanitizeAndPrintEx(hit + strlen(highlight_target), SIZE_MAX, stdout, buffer->sgr_marks, colour);
-                }
-            } else {
-                if (buffer->raw_mode) {
-                    fputs(line, stdout);
-                } else {
-                    smallclueSanitizeAndPrintEx(line, SIZE_MAX, stdout, buffer->sgr_marks, colour);
-                }
-            }
-        } else if (buffer->chop_lines) {
-            pagerPrintChopped(line, buffer->raw_mode, colour_ok, (size_t)pager_terminal_cols());
+        size_t rows = 1;
+        if (buffer->chop_lines) {
+            pagerPrintChopped(buffer, line, colour_ok, cols);
         } else {
-            if (buffer->raw_mode) {
-                fputs(line, stdout);
-            } else {
-                smallclueSanitizeAndPrintEx(line, SIZE_MAX, stdout, buffer->sgr_marks, colour);
-            }
+            rows = pagerPrintRows(buffer, line, place.row, left, cols, highlight_target, colour_ok);
         }
         fputc('\n', stdout);
+        rows = rows > place.row ? rows - place.row : 1;
+        left -= rows < left ? rows : left;
         free(line);
     }
     fflush(stdout);
-}
-
-static size_t pagerMaxTop(const PagerBuffer *buffer, int page_rows) {
-    if (!buffer || buffer->line_count == 0) {
-        return 0;
-    }
-    size_t page = (size_t)(page_rows > 0 ? page_rows : 1);
-    if (buffer->line_count <= page) {
-        return 0;
-    }
-    return buffer->line_count - page;
 }
 
 /* How many bytes of s fit in width columns, and (in *used) the columns they
@@ -7455,7 +7487,10 @@ static void pagerSigwinchHandler(int signo) {
 }
 
 static int pager_terminal_rows(void);
-static int pager_terminal_cols(void);
+static size_t pagerCols(void) {
+    int cols = pager_terminal_cols();
+    return cols > 0 ? (size_t)cols : 1;
+}
 
 static int pagerInteractiveSession(const char *cmd_name,
                                    const char *detail,
@@ -7464,10 +7499,10 @@ static int pagerInteractiveSession(const char *cmd_name,
     if (page_rows < 1) {
         page_rows = 1;
     }
-    /* The first screenful, and only the first: this is the whole point of the
-     * change -- draw as soon as there is something to draw, and let the reader
-     * pull the rest. */
-    int ret = pagerBufferFill(buffer, (size_t) page_rows);
+    /* Only what is drawn is read, a screenful to begin with: this is the whole
+     * point of the change -- draw as soon as there is something to draw, and
+     * let the reader pull the rest. */
+    int ret = pagerBufferFill(buffer, 1);
     if (!buffer || buffer->line_count == 0) {
         pager_last_exit_key = 'q';
         pager_last_md_link_index = -1;
@@ -7484,17 +7519,22 @@ static int pagerInteractiveSession(const char *cmd_name,
     const char *label = pager_command_name(cmd_name);
     bool md_mode = (label && strcmp(label, "md") == 0);
     const MarkdownLinkList *md_links = md_mode ? pager_active_md_links : NULL;
-    size_t top = 0;
+    PagerPlace top = {0, 0}, bottom = top; /* of the page, and behind it */
+    size_t cols = 1;
     bool redraw = true;
     size_t selected_md_link_index = SIZE_MAX;
 
     while (1) {
         if (redraw) {
+            cols = pagerCols();
+            if (top.row) { /* after a change of the width the line may have fewer */
+                size_t rows = pagerLineRows(buffer, top.line, cols);
+                if (top.row >= rows) top.row = rows - 1;
+            }
             /* Whatever moved the view, the lines it now shows have to exist
              * before they can be drawn. */
-            if (pagerBufferFill(buffer, top + (size_t) page_rows) != 0) {
-                ret = 1;
-            }
+            bottom = top;
+            pagerForward(buffer, &bottom, (size_t) page_rows, cols);
             char *highlight = NULL;
             if (md_links && selected_md_link_index != SIZE_MAX &&
                 selected_md_link_index < md_links->count) {
@@ -7506,7 +7546,7 @@ static int pagerInteractiveSession(const char *cmd_name,
                     memcpy(highlight, marker, marker_len + 1);
                 }
             }
-            pagerRenderPage(buffer, top, page_rows, highlight);
+            pagerRenderPage(buffer, top, page_rows, cols, highlight);
             free(highlight);
             redraw = false;
         }
@@ -7549,21 +7589,11 @@ static int pagerInteractiveSession(const char *cmd_name,
                 goto done;
             case ' ':
             case PAGER_KEY_PAGE_DOWN: {
-                /* Two screenfuls, so that "is there a next page, and how far
-                 * down does it start?" is answered from lines that exist. A
-                 * fill stops early only at end of stream, so falling short
-                 * here means there IS no more -- which is exactly what
-                 * pagerMaxTop then reports. */
-                if (pagerBufferFill(buffer, top + 2 * (size_t) page_rows) != 0) {
-                    ret = 1;
-                }
-                size_t max_top = pagerMaxTop(buffer, page_rows);
-                if (top < max_top) {
-                    size_t new_top = top + (size_t)page_rows;
-                    if (new_top > max_top) {
-                        new_top = max_top;
-                    }
-                    top = new_top;
+                if (!pagerAtEnd(buffer, bottom)) {
+                    /* The last page is a full one. */
+                    top = bottom;
+                    size_t have = pagerForward(buffer, &bottom, (size_t) page_rows, cols);
+                    pagerBack(buffer, &top, (size_t) page_rows - have, cols);
                     redraw = true;
                 } else if (key == ' ') {
                     pager_last_exit_key = ' ';
@@ -7577,13 +7607,8 @@ static int pagerInteractiveSession(const char *cmd_name,
             case 'b':
             case 'B':
             case PAGER_KEY_PAGE_UP: {
-                if (top > 0) {
-                    size_t delta = (size_t)page_rows;
-                    if (delta > top) {
-                        top = 0;
-                    } else {
-                        top -= delta;
-                    }
+                if (top.line || top.row) {
+                    pagerBack(buffer, &top, (size_t) page_rows, cols);
                     redraw = true;
                 } else {
                     pagerBell();
@@ -7597,7 +7622,7 @@ static int pagerInteractiveSession(const char *cmd_name,
                     break;
                 }
                 size_t visible_count = 0;
-                size_t *visible = pagerCollectVisibleMdLinkIndices(buffer, top, page_rows, md_links, &visible_count);
+                size_t *visible = pagerCollectVisibleMdLinkIndices(buffer, top.line, (int)(bottom.line - top.line + (bottom.row != 0)), md_links, &visible_count);
                 if (!visible || visible_count == 0) {
                     free(visible);
                     pagerBell();
@@ -7629,12 +7654,8 @@ static int pagerInteractiveSession(const char *cmd_name,
                 }
                 /* fall through */
             case PAGER_KEY_ARROW_DOWN: {
-                size_t page = (size_t)page_rows;
-                if (pagerBufferFill(buffer, top + page + 1) != 0) {
-                    ret = 1;
-                }
-                if (top + page < buffer->line_count) {
-                    top++;
+                if (!pagerAtEnd(buffer, bottom)) {
+                    pagerForward(buffer, &top, 1, cols);
                     redraw = true;
                 } else {
                     pagerBell();
@@ -7642,8 +7663,8 @@ static int pagerInteractiveSession(const char *cmd_name,
                 break;
             }
             case PAGER_KEY_ARROW_UP: {
-                if (top > 0) {
-                    top--;
+                if (top.line || top.row) {
+                    pagerBack(buffer, &top, 1, cols);
                     redraw = true;
                 } else {
                     pagerBell();
@@ -7659,7 +7680,7 @@ static int pagerInteractiveSession(const char *cmd_name,
     pager_last_md_link_index = -1;
 done:
     sigaction(SIGWINCH, &old_sa, NULL);
-    return ret;
+    return buffer->source_failed ? 1 : ret;
 }
 
 static const char *pager_command_name(const char *name) {
@@ -8434,8 +8455,8 @@ static int pager_file(const char *cmd_name,
         page_rows = 1;
     }
 
-    if ((options & PAGER_ONE_SCREEN) && pagerFitsOneScreen(&buffer, page_rows, pager_terminal_cols())) {
-        pagerRenderPage(&buffer, 0, PAGER_WHOLE, NULL);
+    if ((options & PAGER_ONE_SCREEN) && pagerFitsOneScreen(&buffer, page_rows, pagerCols())) {
+        pagerRenderPage(&buffer, (PagerPlace){0, 0}, PAGER_WHOLE, pagerCols(), NULL);
         pagerBufferFree(&buffer);
         pager_control_fd_reset();
         return 0;
