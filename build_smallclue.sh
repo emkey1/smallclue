@@ -208,6 +208,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
     done
 fi
 EXTRA_TAIL_LIBS=""
+CRYPTO_STATIC_LIBS=""
 if [ "$(uname -s)" = "Linux" ]; then
     EXTRA_LD_FLAGS="-static"
     # awk_interp.c's math builtins (sin/cos/exp/log/sqrt/atan2/fmod/pow/...)
@@ -229,7 +230,12 @@ if [ "$(uname -s)" = "Linux" ]; then
     # -lz for openrsync's zcompress.c (deflate/inflate); libgit2 is built with
     # USE_COMPRESSION=builtin so it does not bring one, and the same
     # left-to-right rule applies -- it has to sit after the openrsync objects.
-    EXTRA_TAIL_LIBS="-lm -lcrypt -lssl -lcrypto -lz"
+    #
+    # And what this system's libcrypto.a needs after it (Debian 13's wants
+    # libzstd), by its pkg-config file, as in CMakeLists.txt. OpenSSH's
+    # configure is given the same, or its "working libcrypto" test fails.
+    CRYPTO_STATIC_LIBS="$(pkg-config --static --libs-only-l libcrypto 2>/dev/null || true)"
+    EXTRA_TAIL_LIBS="-lm -lcrypt -lssl -lcrypto -lz ${CRYPTO_STATIC_LIBS}"
 fi
 
 NEXTVI_SRC="src/nextvi_stubs.c"
@@ -347,7 +353,7 @@ if [ -d "$OPENSSH_DIR" ]; then
             OPENSSH_CONFIG_ARGS=(--sysconfdir=/etc/ssh)
 
             if [ "$(uname -s)" = "Linux" ]; then
-                OPENSSH_CONFIG_ENV+=("LDFLAGS=-static")
+                OPENSSH_CONFIG_ENV+=("LDFLAGS=-static" "LIBS=${CRYPTO_STATIC_LIBS}")
             fi
 
             if [ "$(uname -s)" = "Darwin" ]; then
@@ -607,6 +613,7 @@ fi
 # it: openrsync is a BSD program, so err/warn/exit/getprogname are the libc
 # ones it expects and src/openrsync_app.c supplies replacements that report
 # through smallclue and longjmp instead of exiting the whole process.
+# src/openrsync_hooks.h declares those, and is included ahead of each file.
 SMALLCLUE_WITH_OPENRSYNC="${SMALLCLUE_WITH_OPENRSYNC:-1}"
 OPENRSYNC_OBJS=""
 OPENRSYNC_SRC=""
@@ -639,6 +646,7 @@ if [ "$SMALLCLUE_WITH_OPENRSYNC" = "1" ]; then
                      rules sender server session socket symlinks uploader \
                      zcompress; do
         gcc -std=c99 ${PORTABILITY_DEFS} ${EXTRA_C_DEFS} ${OPENRSYNC_RENAMES} \
+            -include "$OPENRSYNC_BUILD_DIR/generated/config.h" -include src/openrsync_hooks.h \
             -I"$OPENRSYNC_BUILD_DIR/generated" -I"$OPENRSYNC_DIR" -Icompat -Isrc \
             -c "$OPENRSYNC_DIR/$rsync_src.c" -o "$OPENRSYNC_BUILD_DIR/$rsync_src.o" \
             || { echo "Error: failed to compile openrsync/$rsync_src.c"; exit 1; }
