@@ -36,19 +36,16 @@
 
 /* The 384-byte layout keeps 32-bit time: ut_session and ut_tv's two fields are
  * int32_t, at 336, 340 and 344. The 400-byte one has a long ut_session at 336
- * and a struct timeval of two 64-bit fields at 344 and 352. */
+ * and a struct timeval of two 64-bit fields at 344 and 352. glibc has the
+ * second where no 32-bit ABI may share the file (__WORDSIZE_TIME64_COMPAT32 is
+ * 0): aarch64 and loongarch64, but not x86, powerpc or riscv. */
 static bool layoutIs64(void) {
     static int cached = -1;
     if (cached < 0) {
         struct utsname u;
-        cached = 1;
-        if (uname(&u) == 0) {
-            const char *m = u.machine;
-            if (strcmp(m, "x86_64") == 0 ||
-                (m[0] == 'i' && m[1] >= '3' && m[1] <= '6' && strcmp(m + 2, "86") == 0)) {
-                cached = 0;
-            }
-        }
+        /* "arm64" is what Darwin calls it. */
+        cached = uname(&u) == 0 && (strcmp(u.machine, "aarch64") == 0 || strcmp(u.machine, "arm64") == 0 ||
+                                    strcmp(u.machine, "loongarch64") == 0);
     }
     return cached == 1;
 }

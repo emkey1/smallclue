@@ -12,7 +12,8 @@
  *
  * Output follows GNU's: the short listing shows what differs from `sane`,
  * -a shows everything, both wrapped to the terminal's width; -g is four flag
- * words and NCCS control characters in hex. After a change the settings are
+ * words and NCCS control characters in hex, in PowerPC's own encoding there.
+ * After a change the settings are
  * read back, and a difference is reported ("unable to perform all requested
  * operations") with exit status 1, as GNU does.
  *
@@ -36,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
+#include <sys/utsname.h>
 #include <termios.h>
 #include <unistd.h>
 
@@ -795,10 +797,156 @@ static void sttyDisplayChanged(SttyOut *o, const SttyMode *m) {
     o->currentCol = 0;
 }
 
-static void sttyDisplaySave(const SttyMode *m) {
+/* ------------------------------------------------------------------------ */
+/* PowerPC's numbers, which -g prints and reads there                        */
+
+/* Linux on PowerPC has its own flag values and c_cc slots. The settings are
+ * kept in the generic ones here, so only -g's string, which GNU stty and a
+ * program's tcgetattr have to agree with, is converted. {mask, PowerPC's
+ * value, the generic one} */
+typedef struct {
+    uint32_t mask, ppc, gen;
+} SttyPpcBits;
+
+static const SttyPpcBits sttyPpcI[] = {
+    {0x1, 0x1, 0x1}, /* IGNBRK */
+    {0x2, 0x2, 0x2}, /* BRKINT */
+    {0x4, 0x4, 0x4}, /* IGNPAR */
+    {0x8, 0x8, 0x8}, /* PARMRK */
+    {0x10, 0x10, 0x10}, /* INPCK */
+    {0x20, 0x20, 0x20}, /* ISTRIP */
+    {0x40, 0x40, 0x40}, /* INLCR */
+    {0x80, 0x80, 0x80}, /* IGNCR */
+    {0x100, 0x100, 0x100}, /* ICRNL */
+    {0x1000, 0x1000, 0x200}, /* IUCLC */
+    {0x200, 0x200, 0x400}, /* IXON */
+    {0x800, 0x800, 0x800}, /* IXANY */
+    {0x400, 0x400, 0x1000}, /* IXOFF */
+    {0x2000, 0x2000, 0x2000}, /* IMAXBEL */
+    {0x4000, 0x4000, 0x4000}, /* IUTF8 */
+};
+static const SttyPpcBits sttyPpcO[] = {
+    {0x1, 0x1, 0x1}, /* OPOST */
+    {0x4, 0x4, 0x2}, /* OLCUC */
+    {0x2, 0x2, 0x4}, /* ONLCR */
+    {0x8, 0x8, 0x8}, /* OCRNL */
+    {0x10, 0x10, 0x10}, /* ONOCR */
+    {0x20, 0x20, 0x20}, /* ONLRET */
+    {0x40, 0x40, 0x40}, /* OFILL */
+    {0x80, 0x80, 0x80}, /* OFDEL */
+    {0x300, 0x100, 0x100}, /* NLDLY */
+    {0x3000, 0x1000, 0x200}, /* CRDLY */
+    {0x3000, 0x2000, 0x400}, /* CRDLY */
+    {0x3000, 0x3000, 0x600}, /* CRDLY */
+    {0xc00, 0x400, 0x800}, /* TABDLY */
+    {0xc00, 0x800, 0x1000}, /* TABDLY */
+    {0xc00, 0xc00, 0x1800}, /* TABDLY */
+    {0x8000, 0x8000, 0x2000}, /* BSDLY */
+    {0x10000, 0x10000, 0x4000}, /* VTDLY */
+    {0x4000, 0x4000, 0x8000}, /* FFDLY */
+};
+static const SttyPpcBits sttyPpcC[] = {
+    {0x400, 0x400, 0x40}, /* CSTOPB */
+    {0x800, 0x800, 0x80}, /* CREAD */
+    {0x1000, 0x1000, 0x100}, /* PARENB */
+    {0x2000, 0x2000, 0x200}, /* PARODD */
+    {0x4000, 0x4000, 0x400}, /* HUPCL */
+    {0x8000, 0x8000, 0x800}, /* CLOCAL */
+    {0x40000000, 0x40000000, 0x40000000}, /* CMSPAR */
+    {0x80000000, 0x80000000, 0x80000000}, /* CRTSCTS */
+    {0x300, 0x100, 0x10}, /* CSIZE */
+    {0x300, 0x200, 0x20}, /* CSIZE */
+    {0x300, 0x300, 0x30}, /* CSIZE */
+};
+static const SttyPpcBits sttyPpcL[] = {
+    {0x80, 0x80, 0x1}, /* ISIG */
+    {0x100, 0x100, 0x2}, /* ICANON */
+    {0x4000, 0x4000, 0x4}, /* XCASE */
+    {0x8, 0x8, 0x8}, /* ECHO */
+    {0x2, 0x2, 0x10}, /* ECHOE */
+    {0x4, 0x4, 0x20}, /* ECHOK */
+    {0x10, 0x10, 0x40}, /* ECHONL */
+    {0x80000000, 0x80000000, 0x80}, /* NOFLSH */
+    {0x400000, 0x400000, 0x100}, /* TOSTOP */
+    {0x40, 0x40, 0x200}, /* ECHOCTL */
+    {0x20, 0x20, 0x400}, /* ECHOPRT */
+    {0x1, 0x1, 0x800}, /* ECHOKE */
+    {0x800000, 0x800000, 0x1000}, /* FLUSHO */
+    {0x20000000, 0x20000000, 0x4000}, /* PENDIN */
+    {0x400, 0x400, 0x8000}, /* IEXTEN */
+    {0x10000000, 0x10000000, 0x10000}, /* EXTPROC */
+};
+
+/* The generic slot of each of PowerPC's, and -1 for its two unused ones. */
+#define STTY_PPC_NCCS 19
+static const signed char sttyPpcCc[STTY_PPC_NCCS] = {0, 1, 2, 3, 4, 6, 11, 5, 16, 7, 14, 12, 10, 8, 9, 15, 13, -1, -1};
+
+static bool sttyIsPpc(void) {
+    struct utsname u;
+    return uname(&u) == 0 && !strncmp(u.machine, "ppc", 3);
+}
+
+static uint32_t sttyPpcConvert(uint32_t from, const SttyPpcBits *bits, size_t n, bool toPpc) {
+    uint32_t to = 0;
+    for (size_t i = 0; i < n; i++) {
+        /* A field's generic mask is its values' union, the last of them. */
+        uint32_t genMask = bits[i].gen;
+        for (size_t j = 0; j < n; j++)
+            if (bits[j].mask == bits[i].mask) genMask |= bits[j].gen;
+        if (toPpc ? (from & genMask) == bits[i].gen : (from & bits[i].mask) == bits[i].ppc)
+            to |= toPpc ? bits[i].ppc : bits[i].gen;
+    }
+    return to;
+}
+
+/* The speed codes are the same up to B38400 (15), then go on at 16 on PowerPC
+ * and at 0x1001 elsewhere; the input speed has the same code 16 bits up. */
+static uint32_t sttyPpcSpeed(uint32_t code, bool toPpc) {
+    if (toPpc) return code & 0x1000 ? (code & 0xf) + 15 : code;
+    return code < 16 ? code : 0x1000 | (code - 15);
+}
+
+static void sttyToPpc(const SttyMode *m, SttyMode *p) {
+    memset(p, 0, sizeof(*p));
+    p->iflag = sttyPpcConvert(m->iflag, sttyPpcI, STTY_COUNT(sttyPpcI), true);
+    p->oflag = sttyPpcConvert(m->oflag, sttyPpcO, STTY_COUNT(sttyPpcO), true);
+    p->cflag = sttyPpcConvert(m->cflag, sttyPpcC, STTY_COUNT(sttyPpcC), true) |
+               sttyPpcSpeed(m->cflag & 0x100f, true) | sttyPpcSpeed(m->cflag >> 16 & 0x100f, true) << 16;
+    p->lflag = sttyPpcConvert(m->lflag, sttyPpcL, STTY_COUNT(sttyPpcL), true);
+    for (int i = 0; i < STTY_PPC_NCCS; i++)
+        if (sttyPpcCc[i] >= 0) p->cc[i] = m->cc[sttyPpcCc[i]];
+}
+
+static void sttyFromPpc(const SttyMode *p, SttyMode *m) {
+    m->iflag = sttyPpcConvert(p->iflag, sttyPpcI, STTY_COUNT(sttyPpcI), false);
+    m->oflag = sttyPpcConvert(p->oflag, sttyPpcO, STTY_COUNT(sttyPpcO), false);
+    m->cflag = sttyPpcConvert(p->cflag, sttyPpcC, STTY_COUNT(sttyPpcC), false) |
+               sttyPpcSpeed(p->cflag & 0xff, false) | sttyPpcSpeed(p->cflag >> 16 & 0xff, false) << 16;
+    m->lflag = sttyPpcConvert(p->lflag, sttyPpcL, STTY_COUNT(sttyPpcL), false);
+    memset(m->cc, 0, sizeof(m->cc));
+    for (int i = 0; i < STTY_PPC_NCCS; i++)
+        if (sttyPpcCc[i] >= 0) m->cc[sttyPpcCc[i]] = p->cc[i];
+}
+
+/* How many control characters -g has: the C library's NCCS, which GNU stty
+ * insists on. It is 32, but musl has the kernel's 19 on PowerPC. */
+static int sttySavedNccs(bool ppc) {
+    return ppc && (access("/lib/ld-musl-powerpc64le.so.1", F_OK) == 0 ||
+                   access("/lib/ld-musl-powerpc64.so.1", F_OK) == 0) ? STTY_PPC_NCCS : L_NCCS;
+}
+
+static void sttyDisplaySave(const SttyMode *mode) {
+    bool ppc = sttyIsPpc();
+    SttyMode converted;
+    const SttyMode *m = mode;
+    if (ppc) {
+        sttyToPpc(mode, &converted);
+        m = &converted;
+    }
     printf("%lx:%lx:%lx:%lx", (unsigned long)m->iflag, (unsigned long)m->oflag,
            (unsigned long)m->cflag, (unsigned long)m->lflag);
-    for (int i = 0; i < L_NCCS; i++) printf(":%lx", (unsigned long)m->cc[i]);
+    int nccs = sttySavedNccs(ppc);
+    for (int i = 0; i < nccs; i++) printf(":%lx", (unsigned long)m->cc[i]);
     putchar('\n');
 }
 
@@ -952,10 +1100,13 @@ static bool sttyParseControl(const char *arg, const char *name, uint8_t *out) {
     return true;
 }
 
-/* A `stty -g` string: four flag words and NCCS control characters. */
+/* A `stty -g` string: four flag words and NCCS control characters, 32 of them
+ * or, on PowerPC, musl's 19. */
 static bool sttyRecover(const char *arg, SttyMode *m) {
     if (!strchr(arg, ':')) return false;
+    bool ppc = sttyIsPpc();
     unsigned long vals[4 + L_NCCS];
+    memset(vals, 0, sizeof(vals));
     int n = 0;
     const char *p = arg;
     while (n < 4 + L_NCCS) {
@@ -969,16 +1120,20 @@ static bool sttyRecover(const char *arg, SttyMode *m) {
         vals[n++] = v;
         p = end;
         if (n < 4 + L_NCCS) {
+            if (ppc && n == 4 + STTY_PPC_NCCS && *p == '\0') break;
             if (*p != ':') return false;
             p++;
         }
     }
     if (*p != '\0') return false;
-    m->iflag = (uint32_t)vals[0];
-    m->oflag = (uint32_t)vals[1];
-    m->cflag = (uint32_t)vals[2];
-    m->lflag = (uint32_t)vals[3];
-    for (int i = 0; i < L_NCCS; i++) m->cc[i] = (uint8_t)vals[4 + i];
+    SttyMode saved = *m;
+    saved.iflag = (uint32_t)vals[0];
+    saved.oflag = (uint32_t)vals[1];
+    saved.cflag = (uint32_t)vals[2];
+    saved.lflag = (uint32_t)vals[3];
+    for (int i = 0; i < L_NCCS; i++) saved.cc[i] = (uint8_t)vals[4 + i];
+    if (ppc) sttyFromPpc(&saved, m);
+    else *m = saved;
     return true;
 }
 

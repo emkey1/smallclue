@@ -12,8 +12,8 @@
  * Not <utmp.h>: SmallCLUE also runs as host code inside AOK-Workstation, where the
  * system's struct (Darwin's utmpx) has nothing to do with the guest's files.
  * And the Linux layout is not one layout. glibc's struct utmp is 384 bytes on
- * x86_64 and i386, which keep 32-bit time fields for compatibility, and 400 on
- * aarch64 and riscv64, where ut_session is a long and ut_tv a struct timeval
+ * x86, powerpc and riscv, which keep 32-bit time fields for compatibility, and
+ * 400 on aarch64, where ut_session is a long and ut_tv a struct timeval
  * (measured: four records from glibc's pututline on Devuan arm64 made a
  * 1600-byte file). A reader that assumed 384 everywhere read an arm64 utmp as
  * garbage from the second record on. The layout follows the guest's machine,
