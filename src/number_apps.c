@@ -13,8 +13,29 @@
 #include <sys/resource.h>
 #include <unistd.h>
 
+/* a * b % n, whose product needs up to 128 bits. */
 static uint64_t factorTimes(uint64_t a, uint64_t b, uint64_t n) {
+#ifdef __SIZEOF_INT128__
     return (uint64_t)((unsigned __int128)a * b % n);
+#else
+    /* A 32-bit target has no such type: add up a's doublings, each kept below n. */
+    a %= n;
+    b %= n;
+    if (!((a | b) >> 32)) return a * b % n;
+    uint64_t sum = 0;
+    for (; b; b >>= 1) {
+        if (b & 1) sum = sum >= n - a ? sum - (n - a) : sum + a;
+        a = a >= n - a ? a - (n - a) : a + a;
+    }
+    return sum;
+#endif
+}
+
+/* (y * y + add) % n */
+static uint64_t factorStep(uint64_t y, uint64_t add, uint64_t n) {
+    uint64_t square = factorTimes(y, y, n);
+    add %= n;
+    return square >= n - add ? square - (n - add) : square + add;
 }
 
 static uint64_t factorPower(uint64_t a, uint64_t e, uint64_t n) {
@@ -62,11 +83,11 @@ static uint64_t factorDivisor(uint64_t n) {
         uint64_t y = 2, x = 2, held = 2, product = 1, found = 1;
         for (uint64_t r = 1; found == 1; r *= 2) {
             x = y;
-            for (uint64_t i = 0; i < r; i++) y = (uint64_t)(((unsigned __int128)y * y + add) % n);
+            for (uint64_t i = 0; i < r; i++) y = factorStep(y, add, n);
             for (uint64_t k = 0; k < r && found == 1; k += 128) {
                 held = y;
                 for (uint64_t i = 0; i < 128 && i < r - k; i++) {
-                    y = (uint64_t)(((unsigned __int128)y * y + add) % n);
+                    y = factorStep(y, add, n);
                     product = factorTimes(product, x > y ? x - y : y - x, n);
                 }
                 found = factorCommon(product, n);
@@ -75,7 +96,7 @@ static uint64_t factorDivisor(uint64_t n) {
         }
         if (found == n) {
             do {
-                held = (uint64_t)(((unsigned __int128)held * held + add) % n);
+                held = factorStep(held, add, n);
                 found = factorCommon(x > held ? x - held : held - x, n);
             } while (found == 1);
         }
