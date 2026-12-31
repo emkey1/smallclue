@@ -1050,6 +1050,7 @@ if(UNIX AND NOT APPLE)
     # host app rather than running standalone) are excluded on purpose:
     # Darwin ships no static libc to link against.
     target_link_options(smallclue PRIVATE -static)
+    set_property(SOURCE src/main.c APPEND PROPERTY COMPILE_DEFINITIONS SMALLCLUE_STATIC)
 endif()
 
 # musl libc (Alpine, aarch64-linux-musl) has no <fts.h>/libfts -- glibc and

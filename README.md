@@ -162,6 +162,11 @@ These applets are only registered on `PSCAL_TARGET_IOS` builds.
 * Docker builds require curses development headers/libraries (`libncurses-dev`); the Dockerfile dependency check/install path now includes this.
 * The `version` applet prints the linked `libgit2` version when libgit2 support is enabled.
 
+## Users and groups on Linux
+
+The Linux program is fully static, and looks users and groups up in `/etc/passwd`, `/etc/group` and their shadow
+files only. Accounts that come from LDAP, SSSD or systemd show as numbers.
+
 ## Usage
 
 Can be run directly via the main entry point if built as a standalone executable:
