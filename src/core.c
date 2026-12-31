@@ -13611,11 +13611,29 @@ static size_t smallclueCurlHeaderFileCallback(char *contents, size_t size, size_
     return f ? fwrite(contents, size, nmemb, f) : size * nmemb;
 }
 
+/* Where a transfer goes. A file is opened when there is something to put in it, so
+ * one that is there already outlives a transfer that failed. */
+typedef struct {
+    const char *path;   /* NULL: `f` is stdout */
+    FILE *f;
+    int error;          /* errno of the open that failed */
+} SmallclueCurlDest;
+
+static bool smallclueCurlDestOpen(SmallclueCurlDest *dest) {
+    if (!dest->f && !dest->error) {
+        dest->f = fopen(dest->path, "wb");
+        if (!dest->f) {
+            dest->error = errno ? errno : EIO;
+        }
+    }
+    return dest->f != NULL;
+}
+
 static size_t smallclueCurlWriteCallback(void *contents, size_t size, size_t nmemb, void *userp) {
-    FILE *dest = (FILE *)userp;
+    SmallclueCurlDest *dest = (SmallclueCurlDest *)userp;
     size_t bytes = size * nmemb;
     if (bytes == 0) return 0;
-    if (fwrite(contents, 1, bytes, dest) != bytes) {
+    if (!smallclueCurlDestOpen(dest) || fwrite(contents, 1, bytes, dest->f) != bytes) {
         return 0;
     }
     return bytes;
@@ -13720,21 +13738,15 @@ static int smallclueHttpFetchWork(const char *cmd_name, const char *url, const c
         fprintf(stderr, "%s: failed to initialise libcurl\n", cmd_name ? cmd_name : "curl");
         return 1;
     }
-    FILE *dest = stdout;
-    bool close_dest = false;
+    SmallclueCurlDest dest = { .f = stdout };
     if (destinationPath && destinationPath[0] != '\0' && strcmp(destinationPath, "-") != 0) {
-        dest = fopen(destinationPath, "wb");
-        if (!dest) {
-            fprintf(stderr, "%s: %s: %s\n", cmd_name ? cmd_name : "curl", destinationPath, strerror(errno));
-            curl_easy_cleanup(curl);
-            return 1;
-        }
-        close_dest = true;
+        dest.path = destinationPath;
+        dest.f = NULL;
     }
     smallclueCurlApplyCommonOptions(curl, url);
     struct curl_slist *headerList = smallclueCurlApplyRequestOptions(curl, reqOpts);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, smallclueCurlWriteCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA, dest);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &dest);
     FILE *headerFile = NULL;
     bool closeHeaderFile = false;
     if (reqOpts && reqOpts->dumpHeaderPath) {
@@ -13751,10 +13763,16 @@ static int smallclueHttpFetchWork(const char *cmd_name, const char *url, const c
     }
     int stopped = 0;
     CURLcode res = smallclueCurlPerform(curl, &stopped);
-    if (close_dest) {
-        fclose(dest);
-    } else {
-        fflush(dest);
+    if (res == CURLE_OK && !stopped && !smallclueCurlDestOpen(&dest)) {
+        res = CURLE_WRITE_ERROR;   /* an empty file is a file too */
+    }
+    if (dest.error && !(reqOpts && reqOpts->silent && !reqOpts->showError)) {
+        fprintf(stderr, "%s: %s: %s\n", cmd_name ? cmd_name : "curl", dest.path, strerror(dest.error));
+    }
+    if (!dest.path) {
+        fflush(dest.f);
+    } else if (dest.f && fclose(dest.f) != 0 && res == CURLE_OK) {
+        res = CURLE_WRITE_ERROR;
     }
     if (closeHeaderFile) {
         fclose(headerFile);
@@ -18460,10 +18478,13 @@ static int smallclueMarkdownCommand(int argc, char **argv) {
  * with or without "=": -o/-O, -L, -I, -i, -f, --fail-with-body, -s, -S, -w,
  * -D, -A, -e, -m, --connect-timeout, -X, -H, -d (and --data-raw,
  * --data-binary, --data-ascii, --data-urlencode, with @FILE), -G, -u, -k,
- * --retry, --url.
+ * --retry, --url, -K, --create-dirs, --output-dir, --remote-name-all. The
+ * first -o or -O belongs to the first URL, the second to the second and so on;
+ * a URL without one goes to stdout.
  * Accepted and quiet: --compressed, -#, --progress-bar, -v (no trace),
- * --http1.1, --http2, --create-dirs, --proto LIST, -N. Exit status is curl's
- * own code. */
+ * --http1.1, --http2, --proto LIST, -N, -q, and -Z with its --parallel-max:
+ * the transfers are made one after another. Exit status is curl's own code,
+ * the last transfer's. */
 static bool smallclueCurlAppend(char **buf, size_t *len, const char *add, size_t addLen, char sep) {
     size_t sepLen = (*len > 0 && sep) ? 1 : 0;
     char *grown = (char *)realloc(*buf, *len + sepLen + addLen + 1);
@@ -18560,9 +18581,155 @@ static char *smallclueCurlUrlencodeValue(const char *value, size_t *lenOut) {
     return out;
 }
 
+/* Words made here rather than the caller's, or any list that grows. */
+typedef struct {
+    char **v;
+    int n;
+    int cap;
+} SmallclueCurlWords;
+
+static bool smallclueCurlWordsAdd(SmallclueCurlWords *w, char *word) {
+    if (!word) {
+        return false;
+    }
+    if (w->n == w->cap) {
+        int cap = w->cap ? w->cap * 2 : 16;
+        char **v = (char **)realloc(w->v, (size_t)cap * sizeof(char *));
+        if (!v) {
+            return false;
+        }
+        w->v = v;
+        w->cap = cap;
+    }
+    w->v[w->n++] = word;
+    return true;
+}
+
+/* The short options that take a value, and the long ones. */
+static const char smallclueCurlShortValues[] = "oXHdueAwDmTK";
+
+static bool smallclueCurlTakesValue(const char *name) {
+    static const char *const takesValue[] = {
+        "output", "request", "header", "data", "data-raw", "data-binary",
+        "data-ascii", "data-urlencode", "user", "user-agent", "referer",
+        "write-out", "proto", "dump-header", "max-time", "connect-timeout", "retry", "url",
+        "retry-delay", "retry-max-time", "max-redirs", "cacert", "config", "output-dir",
+        "parallel-max", NULL
+    };
+    for (int k = 0; takesValue[k]; k++) {
+        if (!strcmp(name, takesValue[k])) return true;
+    }
+    return false;
+}
+
+/* -K: a file of options, one to a line. "url = value", "url: value" and
+ * "url value" are --url value; -o value and --output value are written as on the
+ * command line. A value with spaces is in quotes, where \" \\ \t \n \r \v mean
+ * what they do in C. "#" begins a comment. The words the lines stand for are
+ * added to `words`, a long option with its value as --name=value. False, having
+ * said why, for a file that cannot be read or a line that cannot be right. */
+static bool smallclueCurlReadConfig(const char *path, SmallclueCurlWords *words) {
+    FILE *f = strcmp(path, "-") == 0 ? stdin : fopen(path, "r");
+    const char *wrong = NULL;
+    char *line = NULL;
+    size_t cap = 0;
+    int number = 0;
+    char *name = NULL;
+    while (f && !wrong && getline(&line, &cap, f) >= 0) {
+        number++;
+        char *p = line;
+        while (isspace((unsigned char)*p)) p++;
+        if (!*p || *p == '#') {
+            continue;
+        }
+        name = p;
+        const bool dashed = *p == '-';
+        while (*p && !isspace((unsigned char)*p) && (dashed || (*p != '=' && *p != ':'))) p++;
+        char *nameEnd = p;
+        while (*p && (isspace((unsigned char)*p) || (!dashed && (*p == '=' || *p == ':')))) p++;
+        char *value = NULL;
+        if (*p == '"') {
+            char *to = value = ++p;
+            for (; *p && *p != '"'; p++) {
+                if (*p == '\\' && p[1]) {
+                    p++;
+                    *to++ = *p == 't' ? '\t' : *p == 'n' ? '\n' : *p == 'r' ? '\r' : *p == 'v' ? '\v' : *p;
+                } else {
+                    *to++ = *p;
+                }
+            }
+            *to = '\0';
+        } else if (*p && *p != '#') {
+            value = p;
+            while (*p && !isspace((unsigned char)*p)) p++;
+            *p = '\0';
+        }
+        *nameEnd = '\0';
+        const bool isShort = dashed && name[1] != '-';
+        const char *bare = dashed && !isShort ? name + 2 : name;
+        /* -ofile and --output=file have theirs already. */
+        const char *firstValued = isShort ? strpbrk(name + 1, smallclueCurlShortValues) : NULL;
+        const bool takes = isShort ? firstValued && !firstValued[1] : smallclueCurlTakesValue(bare);
+        if (takes && !value) {
+            wrong = "requires parameter";
+            break;
+        }
+        if (!takes && value) {
+            wrong = "is unknown or takes no parameter";
+            break;
+        }
+        bool ok;
+        if (isShort) {
+            ok = smallclueCurlWordsAdd(words, gnuStrdup(name)) &&
+                 (!value || smallclueCurlWordsAdd(words, gnuStrdup(value)));
+        } else {
+            size_t l = strlen(bare) + (value ? strlen(value) : 0) + 4;
+            char *word = (char *)malloc(l);
+            if (word) {
+                snprintf(word, l, "--%s%s%s", bare, value ? "=" : "", value ? value : "");
+            }
+            ok = smallclueCurlWordsAdd(words, word);
+        }
+        if (!ok) {
+            wrong = "out of memory";
+        }
+    }
+    if (wrong) {
+        fprintf(stderr, "curl: %s:%d: '%s' %s\n", path, number, name, wrong);
+    }
+    const bool good = f && !wrong && !ferror(f);
+    if (!good) {
+        fprintf(stderr, "curl: cannot read config from '%s'\n", path);
+    }
+    if (f && f != stdin) {
+        fclose(f);
+    }
+    free(line);
+    return good;
+}
+
+/* --create-dirs: the directories on the way to `path`. */
+static void smallclueCurlMakeDirs(const char *path) {
+    char dir[PATH_MAX];
+    snprintf(dir, sizeof(dir), "%s", path);
+    for (char *slash = dir + 1; *dir && *slash; slash++) {
+        if (*slash == '/') {
+            *slash = '\0';
+            mkdir(dir, 0750);
+            *slash = '/';
+        }
+    }
+}
+
 static int smallclueCurlCommand(int argc, char **argv) {
-    const char *output_path = NULL;
-    int use_remote_name = 0;
+    /* The words to go through: the command line's, with a -K file's put in
+     * where it was named. Those are `made`, and freed at the end. */
+    SmallclueCurlWords args = {0}, made = {0}, urls = {0}, outputs = {0};
+    int configEnd = 0, configCount = 0;
+    /* Stands in `outputs` for -O. */
+    static char remoteName[] = "";
+    bool remoteNameAll = false, createDirs = false;
+    const char *outputDir = NULL;
     const char *method = NULL;
     char **headers = NULL;
     int headerCount = 0, headerCap = 0;
@@ -18575,8 +18742,6 @@ static int smallclueCurlCommand(int argc, char **argv) {
     bool getMode = false;
     int retries = 0;
     char *referer = NULL;
-    const char *urls[64];
-    int urlCount = 0;
     SmallclueHttpRequestOptions reqOpts;
     memset(&reqOpts, 0, sizeof(reqOpts));
     reqOpts.noFollow = true;
@@ -18585,10 +18750,19 @@ static int smallclueCurlCommand(int argc, char **argv) {
     int status = 0;
 
 #define CURL_FAIL(code) do { status = (code); goto done; } while (0)
-    for (int i = 1; i < argc; i++) {
-        const char *arg = argv[i];
+/* A mistake in the options: 2, or 26 for one in a -K file. */
+#define CURL_USAGE() do { \
+        if (i < configEnd) fprintf(stderr, "curl: option -K: error encountered when reading a file\n"); \
+        CURL_FAIL(i < configEnd ? 26 : 2); \
+    } while (0)
+    for (int i = 0; i < argc; i++) {
+        if (!smallclueCurlWordsAdd(&args, argv[i])) CURL_FAIL(27);
+    }
+    for (int i = 1; i < args.n; i++) {
+        const char *arg = args.v[i];
+        const char *config = NULL;
         if (arg[0] != '-' || arg[1] == '\0') {
-            if (urlCount < 64) urls[urlCount++] = arg;
+            if (!smallclueCurlWordsAdd(&urls, args.v[i])) CURL_FAIL(27);
             continue;
         }
         /* Long options, as --name VALUE or --name=VALUE. */
@@ -18600,25 +18774,20 @@ static int smallclueCurlCommand(int argc, char **argv) {
             memcpy(name, arg + 2, nlen);
             name[nlen] = '\0';
             const char *value = eq ? eq + 1 : NULL;
-            static const char *const takesValue[] = {
-                "output", "request", "header", "data", "data-raw", "data-binary",
-                "data-ascii", "data-urlencode", "user", "user-agent", "referer",
-                "write-out", "proto", "dump-header", "max-time", "connect-timeout", "retry", "url",
-                "retry-delay", "retry-max-time", "max-redirs", "cacert", NULL
-            };
-            bool needs = false;
-            for (int k = 0; takesValue[k]; k++) {
-                if (!strcmp(name, takesValue[k])) needs = true;
-            }
+            const bool needs = smallclueCurlTakesValue(name);
             if (needs && !value) {
-                if (i + 1 >= argc) {
+                if (i + 1 >= args.n) {
                     fprintf(stderr, "curl: option --%s: requires parameter\n", name);
-                    CURL_FAIL(2);
+                    CURL_USAGE();
                 }
-                value = argv[++i];
+                value = args.v[++i];
             }
-            if (!strcmp(name, "output")) output_path = value;
-            else if (!strcmp(name, "remote-name")) use_remote_name = 1;
+            if (!strcmp(name, "output")) { if (!smallclueCurlWordsAdd(&outputs, (char *)value)) CURL_FAIL(27); }
+            else if (!strcmp(name, "remote-name")) { if (!smallclueCurlWordsAdd(&outputs, remoteName)) CURL_FAIL(27); }
+            else if (!strcmp(name, "remote-name-all")) remoteNameAll = true;
+            else if (!strcmp(name, "output-dir")) outputDir = value;
+            else if (!strcmp(name, "create-dirs")) createDirs = true;
+            else if (!strcmp(name, "config")) config = value;
             else if (!strcmp(name, "location")) reqOpts.noFollow = false;
             else if (!strcmp(name, "head")) reqOpts.nobody = true;
             else if (!strcmp(name, "include")) reqOpts.includeHeaders = true;
@@ -18646,7 +18815,7 @@ static int smallclueCurlCommand(int argc, char **argv) {
             else if (!strcmp(name, "max-time")) reqOpts.maxTime = (long)(strtod(value, NULL) + 0.999);
             else if (!strcmp(name, "connect-timeout")) reqOpts.connectTimeout = (long)(strtod(value, NULL) + 0.999);
             else if (!strcmp(name, "retry")) retries = atoi(value);
-            else if (!strcmp(name, "url")) { if (urlCount < 64) urls[urlCount++] = value; }
+            else if (!strcmp(name, "url")) { if (!smallclueCurlWordsAdd(&urls, (char *)value)) CURL_FAIL(27); }
             else if (!strcmp(name, "header")) goto add_header_long;
             else if (!strcmp(name, "data") || !strcmp(name, "data-ascii") ||
                      !strcmp(name, "data-binary") || !strcmp(name, "data-raw") ||
@@ -18664,7 +18833,9 @@ static int smallclueCurlCommand(int argc, char **argv) {
             }
             else if (!strcmp(name, "compressed") || !strcmp(name, "progress-bar") ||
                      !strcmp(name, "verbose") || !strcmp(name, "http1.1") ||
-                     !strcmp(name, "http2") || !strcmp(name, "create-dirs") ||
+                     !strcmp(name, "http2") || !strcmp(name, "disable") ||
+                     !strcmp(name, "parallel") || !strcmp(name, "parallel-max") ||
+                     !strcmp(name, "parallel-immediate") ||
                      !strcmp(name, "no-buffer") || !strcmp(name, "globoff") ||
                      !strcmp(name, "retry-delay") || !strcmp(name, "retry-max-time") ||
                      !strcmp(name, "max-redirs") || !strcmp(name, "no-progress-meter") ||
@@ -18679,9 +18850,9 @@ static int smallclueCurlCommand(int argc, char **argv) {
                 goto done;
             } else {
                 fprintf(stderr, "curl: option --%s: is unknown\n", name);
-                CURL_FAIL(2);
+                CURL_USAGE();
             }
-            continue;
+            goto next;
 add_header_long:
             if (headerCount == headerCap) {
                 headerCap = headerCap ? headerCap * 2 : 8;
@@ -18696,16 +18867,17 @@ add_header_long:
         for (const char *c = arg + 1; *c; c++) {
             char o = *c;
             const char *value = NULL;
-            if (strchr("oXHdueAwDmT", o)) {
-                value = c[1] ? c + 1 : (i + 1 < argc ? argv[++i] : NULL);
+            if (strchr(smallclueCurlShortValues, o)) {
+                value = c[1] ? c + 1 : (i + 1 < args.n ? args.v[++i] : NULL);
                 if (!value) {
                     fprintf(stderr, "curl: option -%c: requires parameter\n", o);
-                    CURL_FAIL(2);
+                    CURL_USAGE();
                 }
             }
             switch (o) {
-                case 'o': output_path = value; break;
-                case 'O': use_remote_name = 1; break;
+                case 'o': if (!smallclueCurlWordsAdd(&outputs, (char *)value)) CURL_FAIL(27); break;
+                case 'O': if (!smallclueCurlWordsAdd(&outputs, remoteName)) CURL_FAIL(27); break;
+                case 'K': config = value; break;
                 case 'L': reqOpts.noFollow = false; break;
                 case 'I': reqOpts.nobody = true; break;
                 case 'i': reqOpts.includeHeaders = true; break;
@@ -18747,15 +18919,31 @@ add_header_long:
                 }
                 case 'T':
                     fprintf(stderr, "curl: -T (upload) is not supported by this curl\n");
-                    CURL_FAIL(2);
-                case '#': case 'v': case 'N': case 'g': case '4': case '6': break;
+                    CURL_USAGE();
+                case '#': case 'v': case 'N': case 'g': case '4': case '6': case 'q': case 'Z': break;
                 default:
                     fprintf(stderr, "curl: option -%c: is unknown\n", o);
-                    CURL_FAIL(2);
+                    CURL_USAGE();
             }
             if (value) {
                 break;   /* the rest of this word was the value */
             }
+        }
+next:
+        if (config) {
+            /* Its words are next. (A file that names itself ends here too.) */
+            const int before = made.n;
+            if (++configCount > 16 || !smallclueCurlReadConfig(config, &made)) {
+                fprintf(stderr, "curl: option -K: error encountered when reading a file\n");
+                CURL_FAIL(26);
+            }
+            const int added = made.n - before, tail = args.n - (i + 1);
+            for (int k = before; k < made.n; k++) {
+                if (!smallclueCurlWordsAdd(&args, made.v[k])) CURL_FAIL(27);
+            }
+            memmove(args.v + i + 1 + added, args.v + i + 1, (size_t)tail * sizeof(char *));
+            memcpy(args.v + i + 1, made.v + before, (size_t)added * sizeof(char *));
+            configEnd = (configEnd > i + 1 ? configEnd : i + 1) + added;
         }
     }
     if (referer) {
@@ -18767,17 +18955,12 @@ add_header_long:
         }
         headers[headerCount++] = referer;
     }
-    if (output_path && use_remote_name) {
-        fprintf(stderr, "curl: -o and -O may not be used together\n");
-        CURL_FAIL(2);
-    }
-    if (urlCount == 0) {
+    if (urls.n == 0) {
         fprintf(stderr, "curl: no URL specified\n");
         CURL_FAIL(2);
     }
-    if (output_path && urlCount != 1) {
-        fprintf(stderr, "curl: -o is only supported with a single URL\n");
-        CURL_FAIL(2);
+    if (outputs.n > urls.n && !reqOpts.silent) {
+        fprintf(stderr, "Warning: Got more output options than URLs\n");
     }
     reqOpts.method = method;
     reqOpts.headers = headers;
@@ -18788,8 +18971,8 @@ add_header_long:
     reqOpts.caCert = caCert;
     reqOpts.caCertLen = caCertLen;
 
-    for (int u = 0; u < urlCount; ++u) {
-        const char *url = urls[u];
+    for (int u = 0; u < urls.n; ++u) {
+        const char *url = urls.v[u];
         char *withQuery = NULL;
         if (getMode && postData) {
             /* -G: the data goes on the URL as a query string. */
@@ -18802,11 +18985,22 @@ add_header_long:
         }
         const char *destination = NULL;
         char derived[PATH_MAX];
-        if (output_path) {
-            destination = output_path;
-        } else if (use_remote_name) {
-            smallclueUrlSuggestFilename(url, derived, sizeof(derived));
+        char placed[PATH_MAX * 2];
+        if (u < outputs.n && outputs.v[u] != remoteName) {
+            destination = outputs.v[u];
+        } else if (u < outputs.n || remoteNameAll) {
+            smallclueUrlSuggestFilename(urls.v[u], derived, sizeof(derived));
             destination = derived;
+        }
+        if (destination && strcmp(destination, "-") == 0) {
+            destination = NULL;   /* stdout */
+        }
+        if (destination && outputDir) {
+            snprintf(placed, sizeof(placed), "%s/%s", outputDir, destination);
+            destination = placed;
+        }
+        if (destination && createDirs) {
+            smallclueCurlMakeDirs(destination);
         }
         int rc = 0;
         for (int attempt = 0; attempt <= retries; attempt++) {
@@ -18820,15 +19014,21 @@ add_header_long:
             }
         }
         free(withQuery);
-        if (rc != 0) {
-            status = rc;
-        }
+        status = rc;
         if (rc >= 128) {
             break;
         }
     }
 done:
+#undef CURL_USAGE
 #undef CURL_FAIL
+    for (int k = 0; k < made.n; k++) {
+        free(made.v[k]);
+    }
+    free(made.v);
+    free(args.v);
+    free(urls.v);
+    free(outputs.v);
     free(headers);
     free(postData);
     free(referer);
