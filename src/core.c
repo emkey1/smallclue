@@ -1017,6 +1017,7 @@ typedef struct {
     size_t line_count;
     size_t length;
     bool raw_mode;
+    bool chop_lines;
     bool sgr_marks;
     /* The stream still being spooled, or NULL once it has ended. This pager
      * used to read the WHOLE input before drawing anything, which is the one
@@ -1037,6 +1038,14 @@ typedef struct {
     const char *cmd_name;
     const char *path;
 } PagerBuffer;
+
+/* The options of less that this pager has. */
+enum {
+    PAGER_RAW = 1,        /* -R, -r: escape sequences go to the terminal */
+    PAGER_CHOP = 2,       /* -S: long lines are cut at the edge */
+    PAGER_ONE_SCREEN = 4, /* -F: what fits on the screen is printed, and that is all */
+};
+#define PAGER_WHOLE (-1)  /* for pagerRenderPage: the whole buffer, without clearing the screen */
 
 typedef struct MarkdownLinkEntry {
     char *text;
@@ -4246,7 +4255,9 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
 #endif
     {"kill", "kill [-SIGNAL] PID...\n"
              "  Signals: HUP INT TERM KILL etc."},
-    {"less", "less [FILE...]\n"
+    {"less", "less [-FRS] [FILE...]\n"
+             "  -R colours and links as they are, -S cut long lines, -F print what fits on the\n"
+             "  screen and end; also from $LESS\n"
              "  Pager; navigation: j/k, /, n, g/G, q"},
     {"ln", "ln [OPTION]... [-T] TARGET LINK_NAME | TARGET | TARGET... DIRECTORY |\n"
            "   -t DIRECTORY TARGET...\n"
@@ -4732,6 +4743,7 @@ const char *smallclueLookupAppletUsage(const char *name) {
 
 static const char *pager_command_name(const char *name);
 static int pager_read_key(void);
+static int pager_terminal_cols(void);
 static char *pagerReadLogicalLine(const PagerBuffer *buffer, size_t line_index, bool *had_newline);
 static int pagerBufferFill(PagerBuffer *buffer, size_t want);
 static void smallclueMenuStartFrameTo(FILE *out, bool *first_frame);
@@ -7016,11 +7028,105 @@ static void smallclueSanitizeAndPrintEx(const char *data, size_t len, FILE *out,
     }
 }
 
+/* What begins at s, in a line of len bytes: how many bytes it is, and (in *width) the columns it takes at column col.
+ * An escape sequence takes none: that is a CSI such as a colour's, a string such as OSC 8's link up to its BEL or
+ * ESC \\, or ESC and one character. Without raw it is shown as ^[ and the rest of it as text. */
+static size_t pagerNextCell(const char *s, size_t len, bool raw, size_t col, size_t *width) {
+    const unsigned char *u = (const unsigned char *)s;
+    *width = 0;
+    if (u[0] == 0x1b && raw) {
+        size_t i = 1;
+        if (len < 2) return len;
+        if (u[1] == '[') {
+            for (i = 2; i < len && u[i] >= 0x20 && u[i] < 0x40;) i++;
+            return i < len ? i + 1 : len;
+        }
+        if (strchr("]P_^X", u[1])) {
+            for (i = 2; i < len; i++) {
+                if (u[i] == 0x07) return i + 1;
+                if (u[i] == 0x1b) return i + 1 < len && u[i + 1] == '\\' ? i + 2 : i;
+            }
+            return len;
+        }
+        return 2;
+    }
+    if (u[0] == '\t') {
+        *width = 8 - col % 8;
+        return 1;
+    }
+    if (u[0] < 0x20 || u[0] == 0x7f) {
+        *width = raw || u[0] == '\r' ? 0 : 2;
+        return 1;
+    }
+    size_t n = gnuUtf8SeqLen(u, len);
+    *width = 1;
+    if (n < 2) return 1;
+    unsigned long c = u[0] & (0x7f >> n);
+    for (size_t i = 1; i < n; i++) c = c << 6 | (u[i] & 0x3f);
+    if ((c >= 0x300 && c < 0x370) || (c >= 0x200b && c < 0x2010) || (c >= 0xfe00 && c < 0xfe10)) {
+        *width = 0;
+    } else if ((c >= 0x1100 && c < 0x1160) || (c >= 0x2e80 && c < 0xa4d0) || (c >= 0xac00 && c < 0xd7a4) ||
+               (c >= 0xf900 && c < 0xfb00) || (c >= 0xff00 && c < 0xff61) || (c >= 0x1f300 && c < 0x1f650) ||
+               (c >= 0x1f900 && c < 0x1fa00) || (c >= 0x20000 && c < 0x40000)) {
+        *width = 2;
+    }
+    return n;
+}
+
+static size_t pagerLineWidth(const char *line, bool raw) {
+    size_t width = 0, len = strlen(line);
+    for (size_t i = 0; i < len;) {
+        size_t w;
+        i += pagerNextCell(line + i, len - i, raw, width, &w);
+        width += w;
+    }
+    return width;
+}
+
+/* less -S: a line that is too long ends at the edge of the screen, with a > there. The escape sequences behind the
+ * edge still go out, since they end the colours and the links that began before it. */
+static void pagerPrintChopped(const char *line, bool raw, bool colour_ok, size_t cols) {
+    size_t len = strlen(line), width = 0, i = 0;
+    const bool chop = cols > 1 && pagerLineWidth(line, raw) > cols;
+    bool cut = false;
+    while (i < len) {
+        size_t w;
+        size_t n = pagerNextCell(line + i, len - i, raw, width, &w);
+        if (chop && !cut && width + w > cols - 1) {
+            cut = true;
+            while (width++ < cols - 1) fputc(' ', stdout);
+            fputs(colour_ok ? "\x1b[7m>\x1b[27m" : ">", stdout);
+        }
+        if (!cut && !raw) {
+            smallclueSanitizeAndPrintEx(line + i, n, stdout, false, false);
+        } else if (!cut || line[i] == '\x1b') {
+            fwrite(line + i, 1, n, stdout);
+        }
+        width += w;
+        i += n;
+    }
+}
+
+/* less -F: all of the input fits on one screen. Lines that are cut take one row each, others as many as they wrap to. */
+static bool pagerFitsOneScreen(PagerBuffer *buffer, int page_rows, int cols) {
+    /* One line more than fits, since only the end of the input tells that there is none. */
+    if (pagerBufferFill(buffer, (size_t)page_rows + 1) != 0 || !buffer->source_done) return false;
+    size_t rows = 0;
+    for (size_t i = 0; i < buffer->line_count && rows <= (size_t)page_rows; i++) {
+        bool had_newline = false;
+        char *line = pagerReadLogicalLine(buffer, i, &had_newline);
+        size_t width = line && !buffer->chop_lines ? pagerLineWidth(line, buffer->raw_mode) : 0;
+        rows += width > (size_t)cols ? (width + (size_t)cols - 1) / (size_t)cols : 1;
+        free(line);
+    }
+    return rows <= (size_t)page_rows;
+}
+
 static void pagerRenderPage(const PagerBuffer *buffer, size_t start, int page_rows, const char *highlight_target) {
     if (!buffer || !buffer->file || !buffer->offsets) {
         return;
     }
-    if (page_rows < 1) {
+    if (page_rows < 1 && page_rows != PAGER_WHOLE) {
         page_rows = 1;
     }
     /* Two questions, and they are not the same one. colour_ok is whether this
@@ -7031,7 +7137,9 @@ static void pagerRenderPage(const PagerBuffer *buffer, size_t start, int page_ro
      * highlight is not a marker expansion and must not borrow that reason. */
     bool colour_ok = smallclueColourWanted();
     bool colour = buffer->sgr_marks && colour_ok;
-    if (isatty(STDOUT_FILENO)) {
+    if (page_rows == PAGER_WHOLE) {
+        page_rows = INT_MAX; /* It all fits: it goes where the cursor is, and stays there. */
+    } else if (isatty(STDOUT_FILENO)) {
         fputs("\x1b[2J\x1b[H", stdout);
     } else {
         fputc('\n', stdout);
@@ -7078,6 +7186,8 @@ static void pagerRenderPage(const PagerBuffer *buffer, size_t start, int page_ro
                     smallclueSanitizeAndPrintEx(line, SIZE_MAX, stdout, buffer->sgr_marks, colour);
                 }
             }
+        } else if (buffer->chop_lines) {
+            pagerPrintChopped(line, buffer->raw_mode, colour_ok, (size_t)pager_terminal_cols());
         } else {
             if (buffer->raw_mode) {
                 fputs(line, stdout);
@@ -8218,7 +8328,7 @@ static int pager_file(const char *cmd_name,
                       const char *path,
                       const char *detail,
                       FILE *stream,
-                      bool raw_mode) {
+                      unsigned options) {
     pager_control_fd_reset();
     pager_last_exit_key = 'q';
     pager_last_md_link_index = -1;
@@ -8314,13 +8424,21 @@ static int pager_file(const char *cmd_name,
      * anything set here first is erased. raw_mode was assigned above that call
      * and had therefore never once reached pagerRenderPage -- `less -r` has
      * been sanitising its output for as long as the flag has existed. */
-    buffer.raw_mode = raw_mode;
+    buffer.raw_mode = (options & PAGER_RAW) != 0;
+    buffer.chop_lines = (options & PAGER_CHOP) != 0;
     buffer.sgr_marks = marks;
 
     int rows = pager_terminal_rows();
     int page_rows = rows > 1 ? rows - 1 : rows;
     if (page_rows < 1) {
         page_rows = 1;
+    }
+
+    if ((options & PAGER_ONE_SCREEN) && pagerFitsOneScreen(&buffer, page_rows, pager_terminal_cols())) {
+        pagerRenderPage(&buffer, 0, PAGER_WHOLE, NULL);
+        pagerBufferFree(&buffer);
+        pager_control_fd_reset();
+        return 0;
     }
 
     int status = 0;
@@ -12382,7 +12500,7 @@ static int smallclueMarkdownDisplayDataEx(const char *label,
     const MarkdownLinkList *prev_active_links = pager_active_md_links;
     pagerSetActiveMarkdownLinks(links_out);
     pagerSetSgrMarks(true);
-    int status = pager_file("md", label ? label : "(stdin)", NULL, buffer, false);
+    int status = pager_file("md", label ? label : "(stdin)", NULL, buffer, 0);
     pagerSetActiveMarkdownLinks(prev_active_links);
     if (exit_key_out) {
         *exit_key_out = pagerLastExitKey();
@@ -14352,7 +14470,7 @@ static int smallclueHelpCommand(int argc, char **argv) {
                 if (*p == '\n') line_count++;
             }
             if (line_count >= rows) {
-                pager_file("smallclue-help", "(internal)", NULL, r, false);
+                pager_file("smallclue-help", "(internal)", NULL, r, 0);
             } else {
                 // Print directly if it fits on one screen
                 fwrite(buffer, 1, buflen, stdout);
@@ -18144,42 +18262,55 @@ static const char *smallcluePagerDisplayName(const char *path) {
  * `apt search` renders colour under the real less; without reading it here,
  * every SGR sequence came out as a literal ^[[32m.
  *
- * Only -r/-R are acted on. The rest of what shows up in $LESS (-M, -i, -F, -S,
- * -X ...) selects behaviour this pager does not have, and quietly ignoring a
- * request for a status line beats refusing to page at all. */
-static bool pagerRawFromEnv(void) {
-    const char *less = getenv("LESS");
-    if (!less || !*less) {
-        return false;
-    }
-    const char *p = less;
+ * The string is read as less reads it: the dash of the first option may be left out, and systemd and git both do
+ * (LESS=FRSXMK and LESS=FRX), an option that takes a string takes all up to a $, and -+X sets X back.
+ *
+ * Only -r, -R, -S and -F are acted on. The rest of what shows up in $LESS (-M, -i, -X, -K ...) selects behaviour
+ * this pager does not have, and quietly ignoring a request for a status line beats refusing to page at all.
+ *
+ * Returns true if the last option still wants its string or number: on a command line that is the next argument. */
+static bool pagerScanOptions(const char *p, unsigned *options) {
+    static const struct {
+        const char *name;
+        unsigned option;
+    } names[] = {
+        {"RAW-CONTROL-CHARS", PAGER_RAW},
+        {"raw-control-chars", PAGER_RAW},
+        {"chop-long-lines", PAGER_CHOP},
+        {"quit-if-one-screen", PAGER_ONE_SCREEN},
+    };
+    bool off = false;
     while (*p) {
-        while (*p == ' ' || *p == '\t') {
+        if (*p == ' ' || *p == '\t' || *p == '$') {
+            off = false;
             p++;
-        }
-        if (!*p) {
-            break;
-        }
-        const char *start = p;
-        while (*p && *p != ' ' && *p != '\t') {
+        } else if (p[0] == '-' && p[1] == '-') {
+            p += 2;
+            off = *p == '+';
+            p += off;
+            size_t len = strcspn(p, " \t$=");
+            for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+                if (strlen(names[i].name) == len && strncmp(p, names[i].name, len) == 0) {
+                    *options = off ? *options & ~names[i].option : *options | names[i].option;
+                }
+            }
+            p += p[len] == '=' ? strcspn(p, "$") : len;
+            off = false;
+        } else if (*p == '-') {
+            off = p[1] == '+';
+            p += 1 + off;
+        } else if (*p == '+') {
+            p += strcspn(p, " \t$"); /* a command to begin with, such as journalctl -e's +G */
+        } else if (strchr("DkoOpPtT\"", *p)) {
+            if (!p[1]) return true;
+            p += strcspn(p, "$");
+        } else if (strchr("bhjxyz#", *p)) {
+            if (!p[1]) return true;
+            p += 1 + strspn(p + 1, "0123456789.,");
+        } else {
+            unsigned option = *p == 'r' || *p == 'R' ? PAGER_RAW : *p == 'S' ? PAGER_CHOP : *p == 'F' ? PAGER_ONE_SCREEN : 0;
+            *options = off ? *options & ~option : *options | option;
             p++;
-        }
-        size_t len = (size_t) (p - start);
-        if (len < 2 || start[0] != '-') {
-            continue;
-        }
-        if (start[1] == '-') {
-            /* less spells the long forms with the case carrying the meaning. */
-            if ((len == 19 && strncmp(start, "--RAW-CONTROL-CHARS", 19) == 0) ||
-                (len == 19 && strncmp(start, "--raw-control-chars", 19) == 0)) {
-                return true;
-            }
-            continue;
-        }
-        for (size_t i = 1; i < len; ++i) {
-            if (start[i] == 'r' || start[i] == 'R') {
-                return true;
-            }
         }
     }
     return false;
@@ -18187,43 +18318,47 @@ static bool pagerRawFromEnv(void) {
 
 static int smallcluePagerCommand(int argc, char **argv) {
     const char *cmd_name = pager_command_name(argv && argc > 0 ? argv[0] : NULL);
-    smallclueResetGetopt();
-    int opt;
-    bool raw_mode = pagerRawFromEnv();
-    while ((opt = getopt(argc, argv, "rR")) != -1) {
-        switch (opt) {
-            case 'r':
-            case 'R':
-                raw_mode = true;
-                break;
-            default:
-                /* Ignore unknown options or treat as error? */
-                break;
+    unsigned options = 0;
+    const char *from_env = getenv("LESS");
+    if (from_env) {
+        pagerScanOptions(from_env, &options);
+    }
+    int first = 1;
+    for (; first < argc && (argv[first][0] == '+' || (argv[first][0] == '-' && argv[first][1])); first++) {
+        if (strcmp(argv[first], "--") == 0) {
+            first++;
+            break;
         }
+        if (pagerScanOptions(argv[first], &options) && first + 1 < argc) {
+            first++;
+        }
+    }
+    if (argc - first > 1) {
+        options &= ~(unsigned)PAGER_ONE_SCREEN; /* The next file would push this one away. */
     }
 
     int status = 0;
-    int file_count = argc - optind;
-    if (optind >= argc) {
+    int file_count = argc - first;
+    if (first >= argc) {
         if (pscalRuntimeStdinIsInteractive()) {
             fprintf(stderr, "%s: missing filename\n", cmd_name);
             return 1;
         }
-        return pager_file(cmd_name, "(stdin)", NULL, stdin, raw_mode);
+        return pager_file(cmd_name, "(stdin)", NULL, stdin, options);
     }
-    for (int i = optind; i < argc; ++i) {
+    for (int i = first; i < argc; ++i) {
         const char *path = argv[i];
         char detail[PATH_MAX + 32];
         const char *detail_ptr = NULL;
         if (file_count > 1) {
             snprintf(detail, sizeof(detail), "%s (%d/%d)",
                      smallcluePagerDisplayName(path && strcmp(path, "-") != 0 ? path : "(stdin)"),
-                     (i - optind) + 1,
+                     (i - first) + 1,
                      file_count);
             detail_ptr = detail;
         }
         if (!path || strcmp(path, "-") == 0) {
-            status |= pager_file(cmd_name, "(stdin)", detail_ptr, stdin, raw_mode);
+            status |= pager_file(cmd_name, "(stdin)", detail_ptr, stdin, options);
             int exit_key = pagerLastExitKey();
             if (exit_key == 'Q' || exit_key == 3 || exit_key == 4) {
                 break;
@@ -18236,7 +18371,7 @@ static int smallcluePagerCommand(int argc, char **argv) {
             status = 1;
             continue;
         }
-        status |= pager_file(cmd_name, path, detail_ptr, fp, raw_mode);
+        status |= pager_file(cmd_name, path, detail_ptr, fp, options);
         fclose(fp);
         {
             int exit_key = pagerLastExitKey();
