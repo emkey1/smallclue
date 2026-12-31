@@ -360,6 +360,9 @@ file(GLOB_RECURSE OPENSSH_SOURCES CONFIGURE_DEPENDS
     third-party/openssh/*.c
 )
 list(FILTER OPENSSH_SOURCES EXCLUDE REGEX "openbsd-compat/regress/")
+# OpenSSH 10.7 bundles OpenBSD's asynchronous resolver. Upstream builds it only
+# under configure --with-asr, which this build doesn't ask for.
+list(FILTER OPENSSH_SOURCES EXCLUDE REGEX "openbsd-compat/libasr/")
 list(FILTER OPENSSH_SOURCES EXCLUDE REGEX "/ssh-agent\\.c$")
 list(FILTER OPENSSH_SOURCES EXCLUDE REGEX "/ssh-add\\.c$")
 list(FILTER OPENSSH_SOURCES EXCLUDE REGEX "/auth2-gss\\.c$")

@@ -9,7 +9,7 @@
       carries an unrelated PSCAL snapshot).
   - [x] `openssh` — a submodule of the fork emkey1/openssh as well, with the
         edits (main renames, musl include guards, showprogress/interrupted
-        aliasing) as commits on its branch `ish-aok-10.6`. Moving it to a new
+        aliasing) as commits on its branch `ish-aok-10.7`. Moving it to a new
         upstream release, security updates included, is ours to do.
 - [x] **Make the standalone (non-PSCAL-nested) build less fragile.** CMake now
       self-generates the 4 static stub files that `setup_posix_env.sh` used to

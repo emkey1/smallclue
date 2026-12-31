@@ -153,7 +153,7 @@ if [ ! -d "$THIRD_PARTY_DIR/openrsync" ]; then
 fi
 
 # --- OpenSSH ---
-# Tracked as a git submodule pinned to the `ish-aok-10.5` branch of
+# Tracked as a git submodule pinned to the `ish-aok-10.7` branch of
 # emkey1/openssh (see .gitmodules). This used to be a release tarball fetched
 # from cdn.openbsd.org and then rewritten in place by a dozen-plus sed/python
 # edits applied right here: the pscal_openssh_*_main renames, the musl
@@ -175,7 +175,7 @@ fi
 reset_incomplete_repo "$THIRD_PARTY_DIR/openssh" "1" "configure.ac" "ssh.c" "scp.c" "sftp.c"
 if [ ! -d "$THIRD_PARTY_DIR/openssh" ]; then
     echo "Cloning openssh (submodule unavailable)..."
-    git clone -b ish-aok-10.5 https://github.com/emkey1/openssh "$THIRD_PARTY_DIR/openssh"
+    git clone -b ish-aok-10.7 https://github.com/emkey1/openssh "$THIRD_PARTY_DIR/openssh"
 fi
 
 # The fork commits a hand-maintained config.h, which Apple builds use as is.
