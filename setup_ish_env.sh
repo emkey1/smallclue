@@ -101,26 +101,53 @@ ensureDebianI386DvtmDeps() {
     return 0
 }
 
+# Whether FILE's SHA-256 is WANTED.
+checkSha256() {
+    local file="$1" wanted="$2" got=""
+    if command -v sha256sum >/dev/null 2>&1; then
+        got="$(sha256sum < "$file")"
+    elif command -v shasum >/dev/null 2>&1; then
+        got="$(shasum -a 256 < "$file")"
+    else
+        echo "Error: need sha256sum or shasum to check $file."
+        return 1
+    fi
+    [ "${got%% *}" = "$wanted" ]
+}
+
+# downloadTarball OUT SHA256 URL...: the first URL that gives the right file.
+# A server can answer with a page and no error (zlib.net did), so what came is
+# checked, and OUT is there only when it is right. An OUT that is there already
+# is checked too: it may be from a download that went wrong.
 downloadTarball() {
-    local out="$1"
-    shift
-    local url=""
+    local out="$1" sha256="$2"
+    local url="" part="$1.part"
+    shift 2
+    if [ -f "$out" ]; then
+        if checkSha256 "$out" "$sha256"; then
+            return 0
+        fi
+        echo "Warning: $out is not the expected file; fetching it again."
+        rm -f "$out"
+    fi
     for url in "$@"; do
-        [ -z "$url" ] && continue
         echo "Trying download: $url"
+        rm -f "$part"
         if command -v curl >/dev/null 2>&1; then
-            if curl -L --fail -o "$out" "$url"; then
-                return 0
-            fi
+            curl -L --fail --connect-timeout 20 --retry 2 -o "$part" "$url" || continue
         elif command -v wget >/dev/null 2>&1; then
-            if wget -O "$out" "$url"; then
-                return 0
-            fi
+            wget -T 20 -t 3 -O "$part" "$url" || continue
         else
             echo "Error: need curl or wget to download sources."
             return 1
         fi
+        if checkSha256 "$part" "$sha256"; then
+            mv "$part" "$out"
+            return 0
+        fi
+        echo "Warning: $url did not give the expected file."
     done
+    rm -f "$part"
     return 1
 }
 
@@ -132,14 +159,17 @@ buildVendoredOpenSshDeps() {
     local zlib_ver="1.3.1"
     local zlib_src="$src_root/zlib-$zlib_ver"
     local zlib_tar="$src_root/zlib-$zlib_ver.tar.gz"
-    local zlib_url_1="https://zlib.net/zlib-$zlib_ver.tar.gz"
-    local zlib_url_2="https://zlib.net/fossils/zlib-$zlib_ver.tar.gz"
-    local zlib_url_3="https://www.zlib.net/fossils/zlib-$zlib_ver.tar.gz"
+    # A new version needs its own sum, here and for OpenSSL below.
+    local zlib_sha256="9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+    local zlib_url_1="https://zlib.net/fossils/zlib-$zlib_ver.tar.gz"
+    local zlib_url_2="https://github.com/madler/zlib/releases/download/v$zlib_ver/zlib-$zlib_ver.tar.gz"
     local openssl_ver="3.6.0"
     local openssl_src="$src_root/openssl-$openssl_ver"
     local openssl_tar="$src_root/openssl-$openssl_ver.tar.gz"
+    local openssl_sha256="b6a5f44b7eb69e3fa35dbf15524405b44837a481d43d81daddde3ff21fcbb8e9"
     local openssl_url_1="https://www.openssl.org/source/openssl-$openssl_ver.tar.gz"
     local openssl_url_2="https://www.openssl.org/source/old/3.6/openssl-$openssl_ver.tar.gz"
+    local openssl_url_3="https://github.com/openssl/openssl/releases/download/openssl-$openssl_ver/openssl-$openssl_ver.tar.gz"
     local target_ar="ar"
     local target_ranlib="ranlib"
     local cc_prefix=""
@@ -165,12 +195,10 @@ buildVendoredOpenSshDeps() {
 
     if [ ! -d "$zlib_src" ]; then
         echo "Fetching zlib $zlib_ver..."
-        if [ ! -f "$zlib_tar" ]; then
-            downloadTarball "$zlib_tar" "$zlib_url_1" "$zlib_url_2" "$zlib_url_3" || {
-                echo "Error: unable to download zlib source tarball."
-                return 1
-            }
-        fi
+        downloadTarball "$zlib_tar" "$zlib_sha256" "$zlib_url_1" "$zlib_url_2" || {
+            echo "Error: unable to download zlib source tarball."
+            return 1
+        }
         tar -xf "$zlib_tar" -C "$src_root" || {
             echo "Error: unable to extract $zlib_tar"
             return 1
@@ -197,12 +225,10 @@ buildVendoredOpenSshDeps() {
             cp -a ../third-party/openssl-3.6.0 "$openssl_src"
         else
             echo "Fetching OpenSSL $openssl_ver..."
-            if [ ! -f "$openssl_tar" ]; then
-                downloadTarball "$openssl_tar" "$openssl_url_1" "$openssl_url_2" || {
-                    echo "Error: unable to download OpenSSL source tarball."
-                    return 1
-                }
-            fi
+            downloadTarball "$openssl_tar" "$openssl_sha256" "$openssl_url_1" "$openssl_url_2" "$openssl_url_3" || {
+                echo "Error: unable to download OpenSSL source tarball."
+                return 1
+            }
             tar -xf "$openssl_tar" -C "$src_root" || {
                 echo "Error: unable to extract $openssl_tar"
                 return 1
