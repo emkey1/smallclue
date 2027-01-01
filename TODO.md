@@ -13,11 +13,11 @@
         upstream release, security updates included, is ours to do.
 - [x] **Make the standalone (non-PSCAL-nested) build less fragile.** CMake now
       self-generates the 4 static stub files that `setup_posix_env.sh` used to
-      (only if absent, so root-built/PSCAL trees are untouched) and fails with
-      a clear, actionable `FATAL_ERROR` naming the exact `./configure` command
-      if `third-party/openssh/config.h` is missing, instead of a bare compiler
-      "file not found". The openrsync `config_pscal.h` gap is separately fixed
-      by the submodule conversion above.
+      (only if absent, so root-built/PSCAL trees are untouched) and runs
+      openssh's `./configure` itself on Linux. Elsewhere it uses the fork's
+      committed `config.h`, and says how to restore it if it is missing. The
+      openrsync `config_pscal.h` gap is separately fixed by the submodule
+      conversion above.
 - [x] **Split `setup_posix_env.sh` into non-root and root halves.** Steps 0-3
       (fetch deps, generate stubs, configure/build OpenSSH+dvtm+libgit2,
       compile+link `smallclue`) moved to a new standalone `build_smallclue.sh`
@@ -33,23 +33,16 @@
       `_DARWIN_C_SOURCE`) hides `chroot(2)`'s prototype and has no OpenSSL
       `-I` path for `checksum_app.c`'s `<openssl/evp.h>` — both fixed to
       match CMakeLists.txt's own Apple-vs-not branching.
-  - [ ] **Newly discovered, NOT fixed:** this raw-`gcc` build path (used by
-        `build_smallclue.sh`/`setup_posix_env.sh`, distinct from the CMake
-        path) never actually compiles `src/git_app.c` or
-        `src/openrsync_app.c` into the final binary, despite building
-        libgit2 and fetching openrsync — `git`/`rsync` silently fall back to
-        the "not built in this configuration" stub in binaries built this
-        way. Replicating openrsync's CMake integration (a dozen+ source
-        files needing the same symbol-rename macros CMakeLists.txt applies)
-        in bash is a real chunk of work, deliberately not attempted here.
-        Confirmed present before this session's changes too (not a
-        regression from the split). If this build path is actually used to
-        ship binaries (vs. CMake), this is a real functional gap worth
-        prioritizing.
-- [x] **Add CI.** `.github/workflows/build.yml` runs `fetch_dependencies.sh`
-      + openssh `./configure` + cmake configure/build/smoke-test on macOS and
-      Linux, on every push/PR to main. Both jobs green on the first real run
-      (github.com/emkey1/smallclue/actions).
+  - [x] `build_smallclue.sh` compiles `src/git_app.c` and openrsync into the
+        program, so `git` and `rsync` work in what it builds. They used to
+        say "not built in this configuration" there. `setup_ish_env.sh`
+        has `git` as well.
+  - [ ] `setup_ish_env.sh` still builds no `rsync`, and neither script
+        builds with libcurl, so `curl` and `wget` need the CMake build.
+- [x] **Add CI.** `.github/workflows/build.yml` builds with CMake on
+      macOS and Linux, and with `build_smallclue.sh` and `setup_ish_env.sh` on
+      Debian, on every push/PR to main, and runs `tests/run_tools.py` on each
+      result, and the timeout, waits and rsync tests where they apply.
 
 ## Known bugs / behavior gaps
 
