@@ -2,8 +2,8 @@
 
 ## Framing
 
-[COMPARISON.md](COMPARISON.md) looks at SmallCLUE beside a full Alpine or Devuan
-root filesystem, where whatever it lacks is one `$PATH` lookup away. This document
+[COMPARISON.md](COMPARISON.md) sets SmallCLUE beside BusyBox in general. Beside a full
+Alpine or Devuan root filesystem, whatever it lacks is one `$PATH` lookup away. This document
 looks at it as the **entire non-language-runtime userland** of a small Linux guest,
 with no BusyBox, no GNU coreutils and no package manager. There, if SmallCLUE can't
 do something, nothing in the guest can.

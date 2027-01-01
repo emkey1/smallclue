@@ -1,50 +1,53 @@
-# Comparison: BusyBox vs. SmallClue
+# Comparison: BusyBox vs. SmallCLUE
 
-Both **BusyBox** and **SmallClue** are multicall binaries that bundle multiple UNIX utilities into a single executable to save space and reduce overhead. However, they target different environments and have distinct feature sets.
+Both **BusyBox** and **SmallCLUE** are multicall binaries: many UNIX utilities in a single executable, to save space and reduce overhead. They come from different environments and have distinct feature sets. [README.md](README.md) says what each of SmallCLUE's commands supports, and [COMPARISON_LINUX_GUEST.md](COMPARISON_LINUX_GUEST.md) lists what a Linux system made of SmallCLUE alone would lack.
 
 ## 1. Target Environment & Purpose
 
-| Feature | BusyBox | SmallClue |
+| Feature | BusyBox | SmallCLUE |
 | :--- | :--- | :--- |
-| **Primary Target** | Embedded Linux, Rescue Systems, Containers | iOS/iPadOS Terminal Emulators (specifically PSCAL) |
-| **OS Compatibility** | Linux, Android, FreeBSD, etc. | iOS, iPadOS, macOS (Darwin) |
-| **Goal** | Provide a complete, minimal UNIX environment. | Provide essential tools for a sandboxed, constrained shell. |
+| **Primary Target** | Embedded Linux, Rescue Systems, Containers | The PSCAL apps and AOK-Workstation, and small Linux root filesystems |
+| **OS Compatibility** | Linux, Android, FreeBSD, etc. | iOS, iPadOS, macOS, Linux |
+| **Goal** | Provide a complete, minimal UNIX environment. | Provide familiar tools inside an app's sandbox, and a userland where there is no other. |
+| **License** | GPLv2 | Apache License 2.0 (third-party parts under their own) |
 
 ## 2. Architecture & Implementation
 
-| Feature | BusyBox | SmallClue |
+| Feature | BusyBox | SmallCLUE |
 | :--- | :--- | :--- |
-| **Structure** | Monolithic binary with internal implementations of all tools. | Monolithic binary mixed with wrappers for external libraries/tools. |
-| **Dependencies** | Mostly self-contained (libc only). | Integrates with **OpenSSH**, **Nextvi**, and iOS system frameworks. |
-| **Process Mgmt** | Implements `init`, `runit`, `mdev` for system boot. | Uses `vproc` to manage virtual processes within the iOS sandbox. |
+| **Structure** | Monolithic binary with internal implementations of all tools. | Monolithic binary: its own implementations of most tools, and larger programs built in. |
+| **Dependencies** | Mostly self-contained (libc only). | **OpenSSH**, **Nextvi**, **openrsync**, **libgit2** and **dvtm** from `third-party/`; OpenSSL, zlib and libcurl, or what the host app puts in their place. The Linux program is fully static. |
+| **Process Mgmt** | Implements `init`, `runit`, `mdev` for system boot. | Implements `init` and `runit`/`sv`; `mdev` is a placeholder. In the PSCAL apps, commands are virtual processes (`vproc`) inside the app. |
+| **Option Compatibility** | A reduced set of GNU's options, chosen for size. | Most of the common tools follow GNU's or util-linux's options, output and messages. |
 
 ## 3. Functionality & Scope
 
 ### Shell
 *   **BusyBox**: Includes full shell implementations like `ash` (Almquist Shell) or `hush`.
-*   **SmallClue**: Standalone builds use smallclue's own native POSIX shell (BusyBox-ash-class, in `src/shell/`). Embedded PSCAL builds (`WITH_EXSH`) instead launch `exsh`, the PSCAL shell frontend.
+*   **SmallCLUE**: Standalone builds use its own POSIX shell (BusyBox-ash-class, in `src/shell/`), as `sh` and `ash`. Embedded PSCAL builds (`WITH_EXSH`) instead launch `exsh`, the PSCAL shell frontend.
 
 ### Editors
 *   **BusyBox**: Includes a lightweight `vi` clone.
-*   **SmallClue**: Wraps **Nextvi** (`nextvi`, aliased as `vi`) for editing and includes a specialized Markdown viewer (`md`) with interactive link navigation.
+*   **SmallCLUE**: Builds in **Nextvi** (`nextvi`, aliased as `vi`) and, in the PSCAL apps, **micro**. It also has a Markdown viewer (`md`) with interactive link navigation.
 
 ### Networking
 *   **BusyBox**: Native implementations of `wget`, `telnet`, `nc`, `ftpd`, `httpd`, etc.
-*   **SmallClue**: Wraps **OpenSSH** client (`ssh`, `scp`, `sftp`) directly. Provides `curl` and `wget` as wrappers (potentially around `libcurl` or system tools).
+*   **SmallCLUE**: Builds in **OpenSSH**'s client tools (`ssh`, `scp`, `sftp`, `ssh-keygen`), `git` and `rsync`, and has `curl` and `wget` over libcurl, `telnet`, `ping`, `traceroute`, `host`, `nslookup`, `ip` and `ifconfig`. It has no `nc` and no servers.
 
 ### File Management & Utilities
 *   **BusyBox**: Comprehensive suite (hundreds of applets) covering everything from `ls` to `fdisk`, `insmod`, and `switch_root`.
-*   **SmallClue**: Curated subset (~60 applets) focused on user interaction: `ls`, `cp`, `mv`, `rm`, `grep`, `find`, `du`, `df`.
+*   **SmallCLUE**: About 180 applets: most of coreutils, findutils and diffutils, `grep`, `sed`, `awk`, `tar`, `gzip`, `patch`, `ps`, `top`, `free`, and the login tools (`login`, `su`, `sudo`, `passwd`, `who`, `last`). It has no tools for disks and partitions or for kernel modules.
 
-## 4. Platform-Specific Integrations (SmallClue Unique)
+## 4. Platform-Specific Integrations (SmallCLUE Unique)
 
-SmallClue includes features specifically designed for the restrictions of iOS:
-*   **Clipboard**: `pbcopy` and `pbpaste` integrate directly with the iOS system clipboard.
-*   **Path Virtualization**: Handles sandboxed paths (e.g., mapping app container paths to simpler representations).
-*   **Virtual Process Tracking**: The `vproc` system and `top` command track "virtual" processes spawned within the single-process application model of iOS.
-*   **Touch Interface**: The `md` viewer supports touch-friendly navigation concepts (open links with keys).
+SmallCLUE includes features for running inside an app:
+*   **Clipboard**: `pbcopy` and `pbpaste` use the system clipboard in the apps.
+*   **Path Virtualization**: In the PSCAL apps, sandboxed paths are shown as simpler ones.
+*   **Virtual Process Tracking**: In the PSCAL apps, `vproc` and `top` track the "virtual" processes that run inside the app's single process.
+*   **Tabs and Windows**: `addt` and `ws` open the PSCAL apps' own tabs and Workspace windows.
+*   **Embedding**: AOK-Workstation compiles the same sources in as host code, so its Linux guests run these tools at native speed.
 
 ## Summary
 
-*   **Use BusyBox** if you are building an embedded Linux system, a docker container, or need a complete, standard POSIX environment.
-*   **Use SmallClue** if you are working within the PSCAL terminal emulator on iOS/iPadOS and need a set of familiar tools adapted to work within the application sandbox.
+*   **Use BusyBox** if you are building an embedded Linux system or a rescue image, or need disk, kernel module or network server tools.
+*   **Use SmallCLUE** if you are working in the PSCAL apps or AOK-Workstation, or want one Linux or macOS program that has `ssh`, `git`, `rsync` and an editor beside the usual tools, with GNU's options.
