@@ -739,7 +739,13 @@ static void lsPrintLong(Ls *ls, const LsFile *f) {
             lsSize(ls, (uintmax_t)f->st.st_size, buf, sizeof(buf));
             printf("%*s ", ls->wSize, buf);
         }
-        lsFormatTime(ls, lsTime(ls, &f->st), when, sizeof(when));
+        struct timespec at = lsTime(ls, &f->st);
+        lsFormatTime(ls, at, when, sizeof(when));
+        /* GNU's answer for a filesystem that does not say when a file was made, as wide as a time. */
+        if (ls->timeKind == 'b' && at.tv_sec <= 0) {
+            int width = (int)strlen(when);
+            snprintf(when, sizeof(when), "%*s", width, "?");
+        }
         printf("%s ", when);
     }
     lsPrintName(ls, f, f->name, f->st.st_mode, f->statOk, ls->color ? lsColorFor(ls, f) : NULL, true);

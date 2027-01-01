@@ -41,11 +41,16 @@
 #define STAT_ATIM(st) ((st)->st_atimespec)
 #define STAT_MTIM(st) ((st)->st_mtimespec)
 #define STAT_CTIM(st) ((st)->st_ctimespec)
+#define STAT_BTIM(st) ((st)->st_birthtimespec)
+/* Some filesystems do not say. */
+#define STAT_BORN(st) ((st)->st_birthtimespec.tv_sec > 0)
 #define STAT_FSID(fs, i) ((uint32_t)(fs)->f_fsid.val[i])
 #else
 #define STAT_ATIM(st) ((st)->st_atim)
 #define STAT_MTIM(st) ((st)->st_mtim)
 #define STAT_CTIM(st) ((st)->st_ctim)
+#define STAT_BTIM(st) ((st)->st_mtim)
+#define STAT_BORN(st) ((void)(st), false)
 #define STAT_FSID(fs, i) ((uint32_t)(fs)->f_fsid.__val[i])
 #endif
 
@@ -346,8 +351,14 @@ static bool statDirective(const StatTarget *t, const char *pre, size_t plen, cha
         STAT_STR(pw ? pw->pw_name : "UNKNOWN");
         break;
     }
-    case 'w': STAT_STR("-"); break;
-    case 'W': STAT_INT(0); break;
+    case 'w':
+        if (STAT_BORN(st)) statHuman(STAT_BTIM(st), buf, sizeof(buf));
+        STAT_STR(STAT_BORN(st) ? buf : "-");
+        break;
+    case 'W':
+        if (STAT_BORN(st)) statEpoch(pre, plen, STAT_BTIM(st));
+        else STAT_INT(0);
+        break;
     case 'x': statHuman(STAT_ATIM(st), buf, sizeof(buf)); STAT_STR(buf); break;
     case 'X': statEpoch(pre, plen, STAT_ATIM(st)); break;
     case 'y': statHuman(STAT_MTIM(st), buf, sizeof(buf)); STAT_STR(buf); break;
