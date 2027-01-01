@@ -3912,6 +3912,7 @@ static const SmallclueApplet kSmallclueApplets[] = {
     {"expand", smallclueExpandCommand, "Convert tabs to spaces"},
     {"factor", smallclueFactorCommand, "Print the prime factors of numbers"},
     {"groups", smallclueGroupsCommand, "Print the groups a user is in"},
+    {"hd", smallclueHexdumpCommand, "Display a file in hexadecimal and ASCII, as hexdump -C"},
     {"hexdump", smallclueHexdumpCommand, "Display a file in hexadecimal, octal, decimal or ASCII"},
     {"join", smallclueJoinCommand, "Join the lines of two sorted files on a field"},
     {"mktemp", smallclueMktempCommand, "Create a temporary file or directory"},
@@ -4356,6 +4357,8 @@ static const SmallclueAppletHelp kSmallclueAppletHelp[] = {
               "  Prime factors, for numbers up to 2^64; -h prints powers as p^e"},
     {"groups", "groups [USER...]\n"
               "  Print the names of the groups that you or USER are in"},
+    {"hd", "hd [-bcCdoxv] [-e FORMAT] [-f FILE] [-n LENGTH] [-s OFFSET] [FILE...]\n"
+          "  hexdump -C: hexadecimal and ASCII side by side"},
     {"hexdump", "hexdump [-bcCdoxv] [-e FORMAT] [-f FILE] [-n LENGTH] [-s OFFSET] [FILE...]\n"
                "  -C: hexadecimal and ASCII side by side\n"
                "  -e: a format of one's own, such as '16/1 \"%02x \" \"\\n\"'"},

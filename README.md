@@ -77,7 +77,7 @@ Functionally similar to BusyBox, `SmallCLUE` combines many common tools (like `l
 * **expand** / **unexpand**: Tabs to spaces and back; GNU coreutils compatible (`-t` with lists, `/N` and `+N`, `-i`, `-a`).
 * **column**: A list in columns, or with `-t` a table (`-s -o -N -R -H -d -l -L -c -x`), as util-linux has it.
 * **strings**: The printable characters in files (`-n -t -o -f -e -s -w`), as binutils has it.
-* **hexdump**: util-linux's formats `-b -c -C -d -o -x`, and one's own with `-e` and `-f`, with `-n -s -v`.
+* **hexdump** / **hd**: util-linux's formats `-b -c -C -d -o -x`, and one's own with `-e` and `-f`, with `-n -s -v`. `hd` is `hexdump -C`.
 * **xxd**: vim's hex dump and back (`-a -b -c -d -e -g -i -l -o -p -r -s -u`, `-n -C`).
 * **factor**: The prime factors of numbers up to 2^64.
 * **split**: Split a file into pieces; GNU coreutils compatible (`-l -b -C -n` in all forms, suffix widening, `-d -x -a -e -t --filter --verbose`).

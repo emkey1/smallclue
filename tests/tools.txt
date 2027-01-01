@@ -806,6 +806,49 @@ $ printf 'hello world\n\0\1\377abcdefghijklmnopqrstuvwxyz0123456789' > a; for f 
 | hexdump: bad byte count for conversion character f
 | 1
 
+# hd
+
+$ printf 'hello world\n\0\1\377abcdefgh' > a; hd a; hd < a; hd -n 5 -s 2 a; hd -x a; hd -C a
+| 00000000  68 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 01 ff 61  |hello world....a|
+| 00000010  62 63 64 65 66 67 68                              |bcdefgh|
+| 00000017
+| 00000000  68 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 01 ff 61  |hello world....a|
+| 00000010  62 63 64 65 66 67 68                              |bcdefgh|
+| 00000017
+| 00000002  6c 6c 6f 20 77                                    |llo w|
+| 00000007
+| 0000000    6568    6c6c    206f    6f77    6c72    0a64    0100    61ff
+| 0000010    6362    6564    6766    0068                                
+| 0000017
+| 00000000  68 65 6c 6c 6f 20 77 6f  72 6c 64 0a 00 01 ff 61  |hello world....a|
+| 00000010  62 63 64 65 66 67 68                              |bcdefgh|
+| 00000017
+$ printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaab' > b; hd b; hd -v b
+| 00000000  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|
+| *
+| 00000030  61 61 61 62                                       |aaab|
+| 00000034
+| 00000000  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|
+| 00000010  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|
+| 00000020  61 61 61 61 61 61 61 61  61 61 61 61 61 61 61 61  |aaaaaaaaaaaaaaaa|
+| 00000030  61 61 61 62                                       |aaab|
+| 00000034
+$ printf 'abc' > a; hd nosuch; echo $?; hd a nosuch; echo $?; hd -n x a; echo $?; hd -q a; echo $?; hd -e '%q' a; echo $?
+| hd: nosuch: No such file or directory
+| hd: all input file arguments failed
+| 1
+| hd: nosuch: No such file or directory
+| 00000000  61 62 63                                          |abc|
+| 00000003
+| 1
+| hd: failed to parse length: 'x': Invalid argument
+| 1
+| hd: invalid option -- 'q'
+| Try 'hd --help' for more information.
+| 1
+| hd: bad format {%q}
+| 1
+
 # xxd
 
 $ printf 'hello world, this is it\n\0\1\377' > a; xxd a; xxd -p a; xxd -i a; xxd -b a; xxd -c 8 a; xxd -g 1 a; xxd -g 4 -c 12 a; xxd -u a; xxd -e a

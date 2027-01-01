@@ -13,6 +13,9 @@
 #include <errno.h>
 #include <sys/stat.h>
 
+/* The name it was called by, for its messages: hexdump or hd. */
+static _Thread_local const char *hexName = "hexdump";
+
 #define HEX_BLOCK_MAX ((size_t)1 << 24)
 
 /* A piece of a format: text, or one conversion with the text before it. */
@@ -57,7 +60,7 @@ static size_t hexRead(HexInput *h, unsigned char *block, size_t size) {
             const char *name = h->names[h->at++];
             h->in = !strcmp(name, "-") ? stdin : smallclueAppOpenRead(name);
             if (!h->in) {
-                fprintf(stderr, "hexdump: %s: %s\n", name, strerror(errno));
+                fprintf(stderr, "%s: %s: %s\n", hexName, name, strerror(errno));
                 h->status = 1;
                 continue;
             }
@@ -73,7 +76,7 @@ static size_t hexRead(HexInput *h, unsigned char *block, size_t size) {
         if (h->limited) h->left -= got;
         if (got < wanted) {
             if (ferror(h->in)) {
-                fprintf(stderr, "hexdump: %s: %s\n", h->names[h->at - 1], strerror(errno));
+                fprintf(stderr, "%s: %s: %s\n", hexName, h->names[h->at - 1], strerror(errno));
                 h->status = 1;
             }
             if (strcmp(h->names[h->at - 1], "-")) fclose(h->in);
@@ -85,7 +88,7 @@ static size_t hexRead(HexInput *h, unsigned char *block, size_t size) {
 }
 
 static bool hexNoMemory(void) {
-    fprintf(stderr, "hexdump: %s\n", strerror(ENOMEM));
+    fprintf(stderr, "%s: %s\n", hexName, strerror(ENOMEM));
     return false;
 }
 
@@ -166,7 +169,7 @@ static bool hexSplit(HexUnit *unit, const char *text) {
         } else if (*p == 's') {
             kind = 's';
             if (!given && !precise) {
-                fputs("hexdump: %s requires a precision or a byte count\n", stderr);
+                fprintf(stderr, "%s: %%s requires a precision or a byte count\n", hexName);
                 return false;
             }
             bytes = given ? given : precision;
@@ -192,15 +195,15 @@ static bool hexSplit(HexUnit *unit, const char *text) {
             }
         }
         if (!kind) {
-            fprintf(stderr, "hexdump: bad conversion character %%%.*s\n", (int)name_len, name);
+            fprintf(stderr, "%s: bad conversion character %%%.*s\n", hexName, (int)name_len, name);
             return false;
         }
         if (!good) {
-            fprintf(stderr, "hexdump: bad byte count for conversion character %.*s\n", (int)name_len, name);
+            fprintf(stderr, "%s: bad byte count for conversion character %.*s\n", hexName, (int)name_len, name);
             return false;
         }
         if (kind != 'a' && given && values++) {
-            fputs("hexdump: byte count with multiple conversion characters\n", stderr);
+            fprintf(stderr, "%s: byte count with multiple conversion characters\n", hexName);
             return false;
         }
         char *shown = hexCopy(text, spec_end), *as_string = hexCopy(text, spec_end);
@@ -287,14 +290,14 @@ static bool hexAddFormat(HexFormats *all, const char *text) {
     }
     return true;
 bad:
-    fprintf(stderr, "hexdump: bad format {%s}\n", text);
+    fprintf(stderr, "%s: bad format {%s}\n", hexName, text);
     return false;
 }
 
 static bool hexAddFile(HexFormats *all, const char *name) {
     FILE *in = smallclueAppOpenRead(name);
     if (!in) {
-        fprintf(stderr, "hexdump: can't read %s: %s\n", name, strerror(errno));
+        fprintf(stderr, "%s: can't read %s: %s\n", hexName, name, strerror(errno));
         return false;
     }
     char *line = NULL;
@@ -322,7 +325,7 @@ static bool hexMeasure(HexFormats *all) {
                 HexUnit *unit = &format->units[j];
                 if (unit->reps > HEX_BLOCK_MAX || unit->bytes > HEX_BLOCK_MAX ||
                     size + (uintmax_t)unit->reps * unit->bytes > HEX_BLOCK_MAX) {
-                    fputs("hexdump: the format is too long\n", stderr);
+                    fprintf(stderr, "%s: the format is too long\n", hexName);
                     return false;
                 }
                 size += unit->reps * unit->bytes;
@@ -488,14 +491,15 @@ static bool hexNumber(const char *text, uintmax_t *out) {
 }
 
 int smallclueHexdumpCommand(int argc, char **argv) {
+    const char *slash = argc ? strrchr(argv[0], '/') : NULL;
+    const bool canonical = argc && !strcmp(slash ? slash + 1 : argv[0], "hd");
+    hexName = canonical ? "hd" : "hexdump";
     GnuGetopt g;
-    gnuGetoptInit(&g, argc, argv, "hexdump", "bcCdoxe:f:n:s:vhV", hexLongs, sizeof(hexLongs) / sizeof(hexLongs[0]));
+    gnuGetoptInit(&g, argc, argv, hexName, "bcCdoxe:f:n:s:vhV", hexLongs, sizeof(hexLongs) / sizeof(hexLongs[0]));
     HexFormats all = {0};
     HexInput h = {0};
     bool everything = false;
     int c, status = 0;
-    const char *slash = argc ? strrchr(argv[0], '/') : NULL;
-    if (argc && !strcmp(slash ? slash + 1 : argv[0], "hd")) status = !hexAddOwn(&all, 'C');
     while (!status && (c = gnuGetopt(&g)) != -1) {
         switch (c) {
         case 'b': case 'c': case 'C': case 'd': case 'o': case 'x':
@@ -504,7 +508,7 @@ int smallclueHexdumpCommand(int argc, char **argv) {
         case 'n': case 's': {
             uintmax_t n;
             if (!hexNumber(g.arg, &n)) {
-                fprintf(stderr, "hexdump: failed to parse %s: '%s': %s\n", c == 'n' ? "length" : "offset", g.arg, strerror(EINVAL));
+                fprintf(stderr, "%s: failed to parse %s: '%s': %s\n", hexName, c == 'n' ? "length" : "offset", g.arg, strerror(EINVAL));
                 status = 1;
             } else if (c == 'n') {
                 h.left = n;
@@ -536,12 +540,12 @@ int smallclueHexdumpCommand(int argc, char **argv) {
             goto done;
         case 2: case 'V': puts("hexdump (SmallCLUE) 2.39"); goto done;
         default:
-            fputs("Try 'hexdump --help' for more information.\n", stderr);
+            fprintf(stderr, "Try '%s --help' for more information.\n", hexName);
             status = 1;
         }
     }
     if (status) goto done;
-    if (!all.count && !hexAddOwn(&all, 0)) {
+    if (!all.count && !hexAddOwn(&all, canonical ? 'C' : 0)) {
         status = 1;
         goto done;
     }
@@ -551,13 +555,13 @@ int smallclueHexdumpCommand(int argc, char **argv) {
     h.count = g.nops ? g.nops : 1;
     if (!hexDump(&all, &h, everything)) h.status = 1;
     if (h.in && h.in != stdin) fclose(h.in);
-    if (h.at && !h.opened) fputs("hexdump: all input file arguments failed\n", stderr);
+    if (h.at && !h.opened) fprintf(stderr, "%s: all input file arguments failed\n", hexName);
     status = h.status;
 done:
     hexFree(&all);
     gnuGetoptFree(&g);
     if (fflush(stdout) != 0 && status == 0) {
-        gnuWriteError("hexdump", errno);
+        gnuWriteError(hexName, errno);
         status = 1;
     }
     return status;
