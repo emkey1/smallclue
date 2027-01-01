@@ -1,6 +1,8 @@
 #!/bin/bash
 set -e
 
+. "$(dirname "$0")/download.sh"   # downloadTarball
+
 THIRD_PARTY_DIR="third-party"
 
 mkdir -p "$THIRD_PARTY_DIR"
@@ -191,7 +193,9 @@ fi
 # and configures its own curl instead of ever relying on that system package).
 # Fetched as a plain release tarball, same pattern as OpenSSH above (release
 # tarballs ship a pre-generated ./configure, no autoreconf needed here either).
+# A new version needs its own sum.
 CURL_VERSION="8.21.0"
+CURL_SHA256="d9b327997999045a24cda50f3983e69e51c516bd8be6ef9842fc7f99135e33bb"
 if [ -d "$THIRD_PARTY_DIR/curl" ] && [ ! -f "$THIRD_PARTY_DIR/curl/configure" ]; then
     echo "Removing incomplete curl source at $THIRD_PARTY_DIR/curl..."
     rm -rf "$THIRD_PARTY_DIR/curl"
@@ -205,8 +209,12 @@ fi
 if [ ! -d "$THIRD_PARTY_DIR/curl" ]; then
     echo "Fetching curl $CURL_VERSION release source..."
     CURL_TARBALL="$THIRD_PARTY_DIR/curl-${CURL_VERSION}.tar.gz"
-    CURL_URL="https://curl.se/download/curl-${CURL_VERSION}.tar.gz"
-    curl -fL --retry 3 --retry-delay 2 -o "$CURL_TARBALL" "$CURL_URL"
+    downloadTarball "$CURL_TARBALL" "$CURL_SHA256" \
+        "https://curl.se/download/curl-${CURL_VERSION}.tar.gz" \
+        "https://github.com/curl/curl/releases/download/curl-${CURL_VERSION//./_}/curl-${CURL_VERSION}.tar.gz" || {
+        echo "Error: unable to download curl source tarball."
+        exit 1
+    }
     mkdir -p "$THIRD_PARTY_DIR/curl"
     tar -xzf "$CURL_TARBALL" --strip-components=1 -C "$THIRD_PARTY_DIR/curl"
     rm -f "$CURL_TARBALL"
