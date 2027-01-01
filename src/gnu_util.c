@@ -712,7 +712,7 @@ const char *gnuBackupSuffix(const char *given) {
  * code point that only a particular libc version calls unprintable is not,
  * and goes through as itself: matching glibc's tables exactly would mean
  * carrying them, and would then disagree with musl instead. */
-static bool gnuUtf8Printable(unsigned long cp) {
+bool gnuUtf8Printable(unsigned long cp) {
     if (cp >= 0x80 && cp <= 0x9f) return false;
     if (cp == 0x2028 || cp == 0x2029) return false;
     if (cp >= 0xfdd0 && cp <= 0xfdef) return false;
@@ -720,7 +720,7 @@ static bool gnuUtf8Printable(unsigned long cp) {
     return true;
 }
 
-static unsigned long gnuUtf8Decode(const unsigned char *s, size_t k) {
+unsigned long gnuUtf8Decode(const unsigned char *s, size_t k) {
     static const unsigned char leadMask[5] = {0, 0x7f, 0x1f, 0x0f, 0x07};
     unsigned long cp = s[0] & leadMask[k];
     for (size_t i = 1; i < k; i++) cp = (cp << 6) | (s[i] & 0x3f);

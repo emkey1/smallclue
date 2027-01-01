@@ -74,6 +74,9 @@ static inline bool gnuBufPutc(GnuBuf *b, char c) { return gnuBufPut(b, &c, 1); }
 /* The length of the UTF-8 sequence beginning at S, or 0 when the bytes there
  * are not one; N is how much of the string is left. */
 size_t gnuUtf8SeqLen(const unsigned char *s, size_t n);
+/* The code point of such a sequence, and whether it prints. */
+unsigned long gnuUtf8Decode(const unsigned char *s, size_t k);
+bool gnuUtf8Printable(unsigned long cp);
 
 /* gnulib's escape_quoting_style and c_quoting_style: what ls writes for -b
  * and -Q, and what tar writes for every member name it lists, that being

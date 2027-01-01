@@ -124,9 +124,39 @@ static inline size_t lsUtf8Len(const unsigned char *s, size_t n) {
     return gnuUtf8SeqLen(s, n);
 }
 
-static bool lsShellSpecial(unsigned char c, size_t i) {
-    if (c == '#' || c == '~') return i == 0;
-    return strchr(" \t\n!\"$&'()*;<=>?[\\]^`{|}", c) != NULL && c != 0;
+/* The bytes of the character at `s`, and whether it prints. Not isprint(): that answers for the host's locale. */
+static size_t lsChar(const unsigned char *s, size_t n, bool utf8, bool *prints) {
+    size_t k = utf8 ? lsUtf8Len(s, n) : 1;
+    if (k > 1) {
+        *prints = gnuUtf8Printable(gnuUtf8Decode(s, k));
+        return k;
+    }
+    *prints = s[0] >= 0x20 && s[0] < 0x7f;
+    return 1;
+}
+
+static const char *lsNamedEscape(unsigned char ch) {
+    switch (ch) {
+    case '\a': return "\\a";
+    case '\b': return "\\b";
+    case '\f': return "\\f";
+    case '\n': return "\\n";
+    case '\r': return "\\r";
+    case '\t': return "\\t";
+    case '\v': return "\\v";
+    default: return NULL;
+    }
+}
+
+/* Appends `name`, with a ? for each character that does not print when those are hidden. */
+static void lsPutHiding(GnuBuf *out, const char *name, size_t len, bool utf8, bool hide) {
+    for (size_t i = 0; i < len;) {
+        bool prints;
+        size_t k = lsChar((const unsigned char *)name + i, len - i, utf8, &prints);
+        if (!prints && hide) gnuBufPutc(out, '?');
+        else gnuBufPut(out, name + i, k);
+        i += k;
+    }
 }
 
 /* Appends `name` quoted per the style; returns whether outer quotes were used. */
@@ -135,22 +165,18 @@ static bool lsQuote(const Ls *ls, const char *name, GnuBuf *out) {
     size_t len = strlen(name);
     int style = ls->quoting;
     bool utf8 = gnuUtf8Locale();
+    bool allPrint = true;
+    for (size_t i = 0; i < len;) {
+        bool prints;
+        i += lsChar(s + i, len - i, utf8, &prints);
+        allPrint = allPrint && prints;
+    }
     if (style == Q_LITERAL) {
-        for (size_t i = 0; i < len;) {
-            size_t k = utf8 ? lsUtf8Len(s + i, len - i) : 1;
-            if (k == 0) k = 1;
-            bool printable = k > 1 || isprint(s[i]) || (!utf8 && s[i] >= 0x80);
-            if (!printable && ls->hideControl) gnuBufPutc(out, '?');
-            else gnuBufPut(out, name + i, k);
-            i += k;
-        }
+        lsPutHiding(out, name, len, utf8, ls->hideControl);
         return false;
     }
     if (style == Q_C_MAYBE) {
-        bool plain = true;
-        for (size_t i = 0; i < len; i++)
-            if (s[i] == '"' || s[i] == '\\' || (s[i] < 0x80 && !isprint(s[i]))) plain = false;
-        if (plain) {
+        if (allPrint && !strchr(name, '"')) {
             gnuBufPut(out, name, len);
             return false;
         }
@@ -164,77 +190,91 @@ static bool lsQuote(const Ls *ls, const char *name, GnuBuf *out) {
         return gnuQuoteCStyleTo(out, name, c, !c);
     }
     if (style == Q_LOCALE || style == Q_CLOCALE) {
-        gnuBufPut(out, utf8 ? "\xe2\x80\x98" : "'", utf8 ? 3 : 1);
+        const char *left = utf8 ? "\xe2\x80\x98" : style == Q_CLOCALE ? "\"" : "'";
+        const char *right = utf8 ? "\xe2\x80\x99" : left;
+        size_t rightLen = strlen(right);
+        gnuBufPut(out, left, strlen(left));
         for (size_t i = 0; i < len;) {
-            size_t k = utf8 ? lsUtf8Len(s + i, len - i) : 1;
-            if (k > 1) { gnuBufPut(out, name + i, k); i += k; continue; }
-            unsigned char ch = s[i++];
-            if (ch == '\\') gnuBufPut(out, "\\\\", 2);
-            else if (ch == '\n') gnuBufPut(out, "\\n", 2);
-            else if (ch == '\t') gnuBufPut(out, "\\t", 2);
-            else if (!isprint(ch)) { char o[8]; snprintf(o, sizeof(o), "\\%03o", ch); gnuBufPut(out, o, 4); }
-            else gnuBufPutc(out, (char)ch);
+            bool prints;
+            size_t k = lsChar(s + i, len - i, utf8, &prints);
+            const char *named = lsNamedEscape(s[i]);
+            if (named) {
+                gnuBufPut(out, named, 2);
+            } else if (!prints) {
+                for (size_t j = 0; j < k; j++) {
+                    char o[8];
+                    snprintf(o, sizeof(o), "\\%03o", s[i + j]);
+                    gnuBufPut(out, o, 4);
+                }
+            } else {
+                if (s[i] == '\\' || !strncmp(name + i, right, rightLen)) gnuBufPutc(out, '\\');
+                gnuBufPut(out, name + i, k);
+            }
+            i += k;
         }
-        gnuBufPut(out, utf8 ? "\xe2\x80\x99" : "'", utf8 ? 3 : 1);
+        gnuBufPut(out, right, rightLen);
         return true;
     }
     /* The shell styles. */
     bool escape = style == Q_SHELL_ESCAPE || style == Q_SHELL_ESCAPE_ALWAYS;
     bool always = style == Q_SHELL_ALWAYS || style == Q_SHELL_ESCAPE_ALWAYS;
-    bool needs = always || len == 0, single = false, control = false;
+    bool needs = always || len == 0, single = false;
+    bool mild = true; /* nothing in it that double quotes would not do for as well */
     for (size_t i = 0; i < len;) {
-        size_t k = utf8 ? lsUtf8Len(s + i, len - i) : 1;
-        if (k > 1) { i += k; continue; }
+        bool prints;
+        size_t k = lsChar(s + i, len - i, utf8, &prints);
         unsigned char ch = s[i];
-        if (ch == '\'') single = true;
-        if (!isprint(ch) && !(!utf8 && ch >= 0x80)) control = true;
-        else if (lsShellSpecial(ch, i)) needs = true;
-        i++;
+        if (ch == '\'') {
+            single = needs = true;
+        } else if (ch == ' ' || ((ch == '#' || ch == '~') && i == 0) || ((ch == '{' || ch == '}') && len == 1)) {
+            needs = true;
+        } else if (strchr("\n\r\t!\"$&()*;<=>?[\\^`|", ch) || (escape && !prints)) {
+            needs = true;
+            mild = false;
+        } else if (!prints) {
+            mild = false;
+        }
+        i += k;
     }
-    if (control && !escape && ls->hideControl) {
-        /* -q: control characters become '?', which itself needs quoting */
-        needs = true;
-    }
-    if (control && escape) needs = true;
+    bool hide = ls->hideControl && !escape;
     if (!needs) {
-        gnuBufPut(out, name, len);
+        lsPutHiding(out, name, len, utf8, hide);
         return false;
     }
     /* "it's" is written in double quotes when nothing else needs them. */
-    if (single && !control && !strpbrk(name, "\"$`\\!")) {
+    if (single && mild) {
         gnuBufPutc(out, '"');
         gnuBufPut(out, name, len);
         gnuBufPutc(out, '"');
         return true;
     }
+    /* What does not print stands in $'...', and a run of it in one. */
+    bool dollar = false;
     gnuBufPutc(out, '\'');
     for (size_t i = 0; i < len;) {
-        size_t k = utf8 ? lsUtf8Len(s + i, len - i) : 1;
-        if (k > 1) { gnuBufPut(out, name + i, k); i += k; continue; }
-        unsigned char ch = s[i++];
-        if (ch == '\'') {
-            gnuBufPut(out, "'\\''", 4);
-        } else if (!isprint(ch) && !(!utf8 && ch >= 0x80)) {
-            if (escape) {
-                char e[16];
-                const char *named = ch == '\n' ? "\\n" : ch == '\t' ? "\\t" : ch == '\r' ? "\\r" : ch == '\a' ? "\\a"
-                                  : ch == '\b' ? "\\b" : ch == '\f' ? "\\f" : ch == '\v' ? "\\v" : NULL;
-                if (named) snprintf(e, sizeof(e), "'$'%s''", named);
-                else snprintf(e, sizeof(e), "'$'\\%03o''", ch);
-                gnuBufPut(out, e, strlen(e));
-            } else {
-                gnuBufPutc(out, ls->hideControl ? '?' : (char)ch);
+        bool prints;
+        size_t k = lsChar(s + i, len - i, utf8, &prints);
+        if (!prints && escape) {
+            if (!dollar) gnuBufPut(out, "'$'", 3);
+            dollar = true;
+            const char *named = lsNamedEscape(s[i]);
+            for (size_t j = 0; j < k; j++) {
+                char o[8];
+                snprintf(o, sizeof(o), "\\%03o", s[i + j]);
+                gnuBufPut(out, named ? named : o, named ? 2 : 4);
             }
         } else {
-            gnuBufPutc(out, (char)ch);
+            if (s[i] == '\'') {
+                gnuBufPut(out, "'\\''", 4);
+            } else {
+                if (dollar) gnuBufPut(out, "''", 2);
+                lsPutHiding(out, name + i, k, utf8, hide);
+            }
+            dollar = false;
         }
+        i += k;
     }
     gnuBufPutc(out, '\'');
-    /* '' left by an escape at either end is redundant, as quotearg drops it */
-    if (out->n >= 2 && !memcmp(out->s + out->n - 2, "''", 2) && out->n >= 3 && out->s[out->n - 3] == '\'') {
-        out->n -= 2;
-        out->s[out->n] = '\0';
-    }
     return true;
 }
 

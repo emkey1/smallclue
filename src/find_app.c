@@ -27,6 +27,7 @@
 #endif
 #include "find_app.h"
 #include "app_hooks.h"
+#include "date_app.h"
 #include "gnu_regex.h"
 #include "gnu_util.h"
 #include "spawn.h"
@@ -1417,18 +1418,10 @@ static FindNode *findParsePrimary(Find *f) {
             }
         }
         if (n->refWhich == 't') {
-            /* A literal time: @SECONDS or YYYY-MM-DD[ HH:MM[:SS]]. */
-            struct tm tm;
-            memset(&tm, 0, sizeof(tm));
-            char *end = NULL;
-            if (a[0] == '@') {
-                n->ts.tv_sec = (time_t)strtoll(a + 1, &end, 10);
-            } else if ((end = strptime(a, "%Y-%m-%d %H:%M:%S", &tm)) || (end = strptime(a, "%Y-%m-%d %H:%M", &tm)) ||
-                       (end = strptime(a, "%Y-%m-%d", &tm))) {
-                tm.tm_isdst = -1;
-                n->ts.tv_sec = mktime(&tm);
-            }
-            if (!end || *end) {
+            /* A time as `date -d` and `touch -d` read one. */
+            struct timespec now;
+            clock_gettime(CLOCK_REALTIME, &now);
+            if (!smallclueParseDatetime(a, now, &n->ts)) {
                 findErr(f, "I cannot figure out how to interpret %s as a date or time", findQ(a, q, sizeof(q)));
                 goto fail;
             }

@@ -1299,3 +1299,176 @@ $ export TZ=Europe/London; mkdir a b; echo new > b/made; diff -Nu a/made b/made 
 | new
 | patching file made
 | patching file made
+
+# kill
+
+$ env kill -l 9; env kill -l TERM; env kill -l INT
+| KILL
+| 15
+| 2
+$ exec 2>/dev/null; sleep 9 & p=$!; env kill -s TERM -- $p; echo $?; wait $p; echo $?
+| 0
+| 143
+$ exec 2>/dev/null; (sleep 9 & sleep 9; true) & p=$!; env kill -TERM -- $p; echo $?; wait $p; echo $?; trap '' TERM; env kill -TERM 0; echo $?
+| 0
+| 143
+| 0
+$ exec 2>/dev/null; sleep 9 & p=$!; env kill --signal=KILL $p; echo $?; wait $p; echo $?
+| 0
+| 137
+
+# find, a time in words
+
+$ touch -d '3 days ago' old; touch -d yesterday y; touch now; for w in 'yesterday' '2 days ago' 'last week' tomorrow @0 '2001-02-03 04:05:06.7'; do echo "$w:" $(find . -name '[a-z]*' -type f -newermt "$w" | sort); done
+| yesterday: ./now
+| 2 days ago: ./now ./y
+| last week: ./now ./old ./y
+| tomorrow:
+| @0: ./now ./old ./y
+| 2001-02-03 04:05:06.7: ./now ./old ./y
+
+# ls, how a name is quoted
+
+$ touch 'a b' "it's" "it's;x" 'q"' 'x]' '{' '{}' '#x' 'x#' 'e=f' 'back\' "$(printf 'cr\rx')" "$(printf 'bel\ax')" "$(printf 'hi\303\251x')"
+> for s in literal shell shell-always shell-escape c c-maybe escape locale clocale; do for l in C C.UTF-8; do echo "-- $s $l"; LC_ALL=$l ls -1q --quoting-style=$s; done; done | od -An -c
+|    -   -       l   i   t   e   r   a   l       C  \n   #   x  \n
+|    a       b  \n   b   a   c   k   \  \n   b   e   l   ?   x  \n
+|    c   r   ?   x  \n   e   =   f  \n   h   i   ?   ?   x  \n   i
+|    t   '   s  \n   i   t   '   s   ;   x  \n   q   "  \n   x   #
+|   \n   x   ]  \n   {  \n   {   }  \n   -   -       l   i   t   e
+|    r   a   l       C   .   U   T   F   -   8  \n   #   x  \n   a
+|        b  \n   b   a   c   k   \  \n   b   e   l   ?   x  \n   c
+|    r   ?   x  \n   e   =   f  \n   h   i 303 251   x  \n   i   t
+|    '   s  \n   i   t   '   s   ;   x  \n   q   "  \n   x   #  \n
+|    x   ]  \n   {  \n   {   }  \n   -   -       s   h   e   l   l
+|        C  \n   '   #   x   '  \n   '   a       b   '  \n   '   b
+|    a   c   k   \   '  \n   b   e   l   ?   x  \n   '   c   r   ?
+|    x   '  \n   '   e   =   f   '  \n   h   i   ?   ?   x  \n   "
+|    i   t   '   s   "  \n   '   i   t   '   \   '   '   s   ;   x
+|    '  \n   '   q   "   '  \n   x   #  \n   x   ]  \n   '   {   '
+|   \n   {   }  \n   -   -       s   h   e   l   l       C   .   U
+|    T   F   -   8  \n   '   #   x   '  \n   '   a       b   '  \n
+|    '   b   a   c   k   \   '  \n   b   e   l   ?   x  \n   '   c
+|    r   ?   x   '  \n   '   e   =   f   '  \n   h   i 303 251   x
+|   \n   "   i   t   '   s   "  \n   '   i   t   '   \   '   '   s
+|    ;   x   '  \n   '   q   "   '  \n   x   #  \n   x   ]  \n   '
+|    {   '  \n   {   }  \n   -   -       s   h   e   l   l   -   a
+|    l   w   a   y   s       C  \n   '   #   x   '  \n   '   a    
+|    b   '  \n   '   b   a   c   k   \   '  \n   '   b   e   l   ?
+|    x   '  \n   '   c   r   ?   x   '  \n   '   e   =   f   '  \n
+|    '   h   i   ?   ?   x   '  \n   "   i   t   '   s   "  \n   '
+|    i   t   '   \   '   '   s   ;   x   '  \n   '   q   "   '  \n
+|    '   x   #   '  \n   '   x   ]   '  \n   '   {   '  \n   '   {
+|    }   '  \n   -   -       s   h   e   l   l   -   a   l   w   a
+|    y   s       C   .   U   T   F   -   8  \n   '   #   x   '  \n
+|    '   a       b   '  \n   '   b   a   c   k   \   '  \n   '   b
+|    e   l   ?   x   '  \n   '   c   r   ?   x   '  \n   '   e   =
+|    f   '  \n   '   h   i 303 251   x   '  \n   "   i   t   '   s
+|    "  \n   '   i   t   '   \   '   '   s   ;   x   '  \n   '   q
+|    "   '  \n   '   x   #   '  \n   '   x   ]   '  \n   '   {   '
+|   \n   '   {   }   '  \n   -   -       s   h   e   l   l   -   e
+|    s   c   a   p   e       C  \n   '   #   x   '  \n   '   a    
+|    b   '  \n   '   b   a   c   k   \   '  \n   '   b   e   l   '
+|    $   '   \   a   '   '   x   '  \n   '   c   r   '   $   '   \
+|    r   '   '   x   '  \n   '   e   =   f   '  \n   '   h   i   '
+|    $   '   \   3   0   3   \   2   5   1   '   '   x   '  \n   "
+|    i   t   '   s   "  \n   '   i   t   '   \   '   '   s   ;   x
+|    '  \n   '   q   "   '  \n   x   #  \n   x   ]  \n   '   {   '
+|   \n   {   }  \n   -   -       s   h   e   l   l   -   e   s   c
+|    a   p   e       C   .   U   T   F   -   8  \n   '   #   x   '
+|   \n   '   a       b   '  \n   '   b   a   c   k   \   '  \n   '
+|    b   e   l   '   $   '   \   a   '   '   x   '  \n   '   c   r
+|    '   $   '   \   r   '   '   x   '  \n   '   e   =   f   '  \n
+|    h   i 303 251   x  \n   "   i   t   '   s   "  \n   '   i   t
+|    '   \   '   '   s   ;   x   '  \n   '   q   "   '  \n   x   #
+|   \n   x   ]  \n   '   {   '  \n   {   }  \n   -   -       c    
+|    C  \n   "   #   x   "  \n   "   a       b   "  \n   "   b   a
+|    c   k   \   \   "  \n   "   b   e   l   \   a   x   "  \n   "
+|    c   r   \   r   x   "  \n   "   e   =   f   "  \n   "   h   i
+|    \   3   0   3   \   2   5   1   x   "  \n   "   i   t   '   s
+|    "  \n   "   i   t   '   s   ;   x   "  \n   "   q   \   "   "
+|   \n   "   x   #   "  \n   "   x   ]   "  \n   "   {   "  \n   "
+|    {   }   "  \n   -   -       c       C   .   U   T   F   -   8
+|   \n   "   #   x   "  \n   "   a       b   "  \n   "   b   a   c
+|    k   \   \   "  \n   "   b   e   l   \   a   x   "  \n   "   c
+|    r   \   r   x   "  \n   "   e   =   f   "  \n   "   h   i 303
+|  251   x   "  \n   "   i   t   '   s   "  \n   "   i   t   '   s
+|    ;   x   "  \n   "   q   \   "   "  \n   "   x   #   "  \n   "
+|    x   ]   "  \n   "   {   "  \n   "   {   }   "  \n   -   -    
+|    c   -   m   a   y   b   e       C  \n   #   x  \n   a       b
+|   \n   b   a   c   k   \  \n   "   b   e   l   \   a   x   "  \n
+|    "   c   r   \   r   x   "  \n   e   =   f  \n   "   h   i   \
+|    3   0   3   \   2   5   1   x   "  \n   i   t   '   s  \n   i
+|    t   '   s   ;   x  \n   "   q   \   "   "  \n   x   #  \n   x
+|    ]  \n   {  \n   {   }  \n   -   -       c   -   m   a   y   b
+|    e       C   .   U   T   F   -   8  \n   #   x  \n   a       b
+|   \n   b   a   c   k   \  \n   "   b   e   l   \   a   x   "  \n
+|    "   c   r   \   r   x   "  \n   e   =   f  \n   h   i 303 251
+|    x  \n   i   t   '   s  \n   i   t   '   s   ;   x  \n   "   q
+|    \   "   "  \n   x   #  \n   x   ]  \n   {  \n   {   }  \n   -
+|    -       e   s   c   a   p   e       C  \n   #   x  \n   a   \
+|        b  \n   b   a   c   k   \   \  \n   b   e   l   \   a   x
+|   \n   c   r   \   r   x  \n   e   =   f  \n   h   i   \   3   0
+|    3   \   2   5   1   x  \n   i   t   '   s  \n   i   t   '   s
+|    ;   x  \n   q   "  \n   x   #  \n   x   ]  \n   {  \n   {   }
+|   \n   -   -       e   s   c   a   p   e       C   .   U   T   F
+|    -   8  \n   #   x  \n   a   \       b  \n   b   a   c   k   \
+|    \  \n   b   e   l   \   a   x  \n   c   r   \   r   x  \n   e
+|    =   f  \n   h   i 303 251   x  \n   i   t   '   s  \n   i   t
+|    '   s   ;   x  \n   q   "  \n   x   #  \n   x   ]  \n   {  \n
+|    {   }  \n   -   -       l   o   c   a   l   e       C  \n   '
+|    #   x   '  \n   '   a       b   '  \n   '   b   a   c   k   \
+|    \   '  \n   '   b   e   l   \   a   x   '  \n   '   c   r   \
+|    r   x   '  \n   '   e   =   f   '  \n   '   h   i   \   3   0
+|    3   \   2   5   1   x   '  \n   '   i   t   \   '   s   '  \n
+|    '   i   t   \   '   s   ;   x   '  \n   '   q   "   '  \n   '
+|    x   #   '  \n   '   x   ]   '  \n   '   {   '  \n   '   {   }
+|    '  \n   -   -       l   o   c   a   l   e       C   .   U   T
+|    F   -   8  \n 342 200 230   #   x 342 200 231  \n 342 200 230
+|    a       b 342 200 231  \n 342 200 230   b   a   c   k   \   \
+|  342 200 231  \n 342 200 230   b   e   l   \   a   x 342 200 231
+|   \n 342 200 230   c   r   \   r   x 342 200 231  \n 342 200 230
+|    e   =   f 342 200 231  \n 342 200 230   h   i 303 251   x 342
+|  200 231  \n 342 200 230   i   t   '   s 342 200 231  \n 342 200
+|  230   i   t   '   s   ;   x 342 200 231  \n 342 200 230   q   "
+|  342 200 231  \n 342 200 230   x   # 342 200 231  \n 342 200 230
+|    x   ] 342 200 231  \n 342 200 230   { 342 200 231  \n 342 200
+|  230   {   } 342 200 231  \n   -   -       c   l   o   c   a   l
+|    e       C  \n   "   #   x   "  \n   "   a       b   "  \n   "
+|    b   a   c   k   \   \   "  \n   "   b   e   l   \   a   x   "
+|   \n   "   c   r   \   r   x   "  \n   "   e   =   f   "  \n   "
+|    h   i   \   3   0   3   \   2   5   1   x   "  \n   "   i   t
+|    '   s   "  \n   "   i   t   '   s   ;   x   "  \n   "   q   \
+|    "   "  \n   "   x   #   "  \n   "   x   ]   "  \n   "   {   "
+|   \n   "   {   }   "  \n   -   -       c   l   o   c   a   l   e
+|        C   .   U   T   F   -   8  \n 342 200 230   #   x 342 200
+|  231  \n 342 200 230   a       b 342 200 231  \n 342 200 230   b
+|    a   c   k   \   \ 342 200 231  \n 342 200 230   b   e   l   \
+|    a   x 342 200 231  \n 342 200 230   c   r   \   r   x 342 200
+|  231  \n 342 200 230   e   =   f 342 200 231  \n 342 200 230   h
+|    i 303 251   x 342 200 231  \n 342 200 230   i   t   '   s 342
+|  200 231  \n 342 200 230   i   t   '   s   ;   x 342 200 231  \n
+|  342 200 230   q   " 342 200 231  \n 342 200 230   x   # 342 200
+|  231  \n 342 200 230   x   ] 342 200 231  \n 342 200 230   { 342
+|  200 231  \n 342 200 230   {   } 342 200 231  \n
+$ touch "$(printf 'cr\rx')" "$(printf 'bel\ax')" "$(printf 'tab\t'"'"'x')" "$(printf 'run\001\002x')" "$(printf '\033'"'"'\033')"; for s in literal shell shell-always shell-escape c-maybe; do echo "-- $s"; ls -1 --quoting-style=$s; done | od -An -c
+|    -   -       l   i   t   e   r   a   l  \n 033   ' 033  \n   b
+|    e   l  \a   x  \n   c   r  \r   x  \n   r   u   n 001 002   x
+|   \n   t   a   b  \t   '   x  \n   -   -       s   h   e   l   l
+|   \n   ' 033   '   \   '   ' 033   '  \n   b   e   l  \a   x  \n
+|    '   c   r  \r   x   '  \n   r   u   n 001 002   x  \n   '   t
+|    a   b  \t   '   \   '   '   x   '  \n   -   -       s   h   e
+|    l   l   -   a   l   w   a   y   s  \n   ' 033   '   \   '   '
+|  033   '  \n   '   b   e   l  \a   x   '  \n   '   c   r  \r   x
+|    '  \n   '   r   u   n 001 002   x   '  \n   '   t   a   b  \t
+|    '   \   '   '   x   '  \n   -   -       s   h   e   l   l   -
+|    e   s   c   a   p   e  \n   '   '   $   '   \   0   3   3   '
+|    \   '   '   '   $   '   \   0   3   3   '  \n   '   b   e   l
+|    '   $   '   \   a   '   '   x   '  \n   '   c   r   '   $   '
+|    \   r   '   '   x   '  \n   '   r   u   n   '   $   '   \   0
+|    0   1   \   0   0   2   '   '   x   '  \n   '   t   a   b   '
+|    $   '   \   t   '   \   '   '   x   '  \n   -   -       c   -
+|    m   a   y   b   e  \n   "   \   0   3   3   '   \   0   3   3
+|    "  \n   "   b   e   l   \   a   x   "  \n   "   c   r   \   r
+|    x   "  \n   "   r   u   n   \   0   0   1   \   0   0   2   x
+|    "  \n   "   t   a   b   \   t   '   x   "  \n

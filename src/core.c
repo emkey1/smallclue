@@ -6204,7 +6204,62 @@ static const SmallclueSignalName kSignalNames[] = {
 #ifdef SIGXFSZ
     {"XFSZ", SIGXFSZ},
 #endif
+/* Linux's 16 and 30. AOK-Workstation pairs them with the host's two that Linux has not. */
+#if defined(SIGSTKFLT)
+    {"STKFLT", SIGSTKFLT},
+#elif defined(NLIBC_SIGNAL_NUMBERS)
+    {"STKFLT", SIGEMT},
+#endif
+#if defined(SIGPWR)
+    {"PWR", SIGPWR},
+#elif defined(NLIBC_SIGNAL_NUMBERS)
+    {"PWR", SIGINFO},
+#endif
+/* Second names, which are read and not written. */
+#ifdef SIGIO
+    {"POLL", SIGIO},
+#endif
+#ifdef SIGABRT
+    {"IOT", SIGABRT},
+#endif
+#ifdef SIGCHLD
+    {"CLD", SIGCHLD},
+#endif
 };
+
+/* The real-time signals, as a C library leaves them to programs; 0 and 0 where there are none. */
+#if defined(NLIBC_SIGNAL_NUMBERS)
+enum { kSignalRtMin = 34, kSignalRtMax = 64 };
+#elif defined(SIGRTMIN) && defined(SIGRTMAX)
+#define kSignalRtMin SIGRTMIN
+#define kSignalRtMax SIGRTMAX
+#else
+enum { kSignalRtMin = 0, kSignalRtMax = 0 };
+#endif
+
+/* The name of a signal, by the number that people read; NULL for none. */
+static const char *smallclueSignalName(int number, char *buf, size_t size) {
+    if (number <= 0) {
+        return NULL;
+    }
+    if (kSignalRtMin != 0 && number >= kSignalRtMin && number <= kSignalRtMax) {
+        const int up = number - kSignalRtMin, down = kSignalRtMax - number;
+        if (up == 0 || down == 0) {
+            snprintf(buf, size, "%s", up == 0 ? "RTMIN" : "RTMAX");
+        } else if (up <= (kSignalRtMax - kSignalRtMin) / 2) {
+            snprintf(buf, size, "RTMIN+%d", up);
+        } else {
+            snprintf(buf, size, "RTMAX-%d", down);
+        }
+        return buf;
+    }
+    for (size_t i = 0; i < sizeof(kSignalNames) / sizeof(kSignalNames[0]); ++i) {
+        if (gnuSignalNumber(kSignalNames[i].value) == number) {
+            return kSignalNames[i].name;
+        }
+    }
+    return NULL;
+}
 
 static bool smallclueParseSignal(const char *spec, int *out) {
     if (!spec || !*spec) {
@@ -6220,7 +6275,7 @@ static bool smallclueParseSignal(const char *spec, int *out) {
          * that read as "kill: invalid signal '0'". timeout's parser shares
          * this function; `timeout -s 0` is merely useless there, not
          * dangerous, and kill(pid, 0) is what it would do. */
-        if (errno != 0 || !end || *end != '\0' || val < 0 || val > NSIG) {
+        if (errno != 0 || !end || *end != '\0' || val < 0 || (val >= NSIG && (val < kSignalRtMin || val > kSignalRtMax || val == 0))) {
             return false;
         }
         *out = gnuSignalFromNumber((int)val);
@@ -6235,14 +6290,79 @@ static bool smallclueParseSignal(const char *spec, int *out) {
             return true;
         }
     }
+    const bool fromTop = strncasecmp(spec, "RTMAX", 5) == 0;
+    if (kSignalRtMin != 0 && (fromTop || strncasecmp(spec, "RTMIN", 5) == 0)) {
+        long by = 0;
+        if (spec[5] != '\0') {
+            char *end = NULL;
+            if (spec[5] != (fromTop ? '-' : '+') || !isdigit((unsigned char)spec[6])) {
+                return false;
+            }
+            by = strtol(spec + 6, &end, 10);
+            if (*end != '\0') {
+                return false;
+            }
+        }
+        if (by < 0 || by > kSignalRtMax - kSignalRtMin) {
+            return false;
+        }
+        *out = fromTop ? kSignalRtMax - (int)by : kSignalRtMin + (int)by;
+        return true;
+    }
     return false;
 }
 
-static void smallclueKillListSignals(void) {
-    for (size_t i = 0; i < sizeof(kSignalNames) / sizeof(kSignalNames[0]); ++i) {
-        printf("%s ", kSignalNames[i].name);
+/* `kill -l` and `kill -L`: the names, and a table with the numbers. */
+static void smallclueKillListSignals(bool table) {
+    char buf[16];
+    size_t width = 0, column = 0;
+    for (int number = 1; number < NSIG; ++number) {
+        const char *name = smallclueSignalName(number, buf, sizeof(buf));
+        if (!name || (kSignalRtMin != 0 && number >= kSignalRtMin)) {
+            continue;
+        }
+        if (table) {
+            printf("%2d %-8s%s", number, name, ++column % 7 == 0 ? "\n" : "");
+            continue;
+        }
+        size_t len = strlen(name);
+        if (width != 0) {
+            bool wrap = width + 1 + len > 78;
+            putchar(wrap ? '\n' : ' ');
+            width = wrap ? 0 : width + 1;
+        }
+        fputs(name, stdout);
+        width += len;
     }
-    putchar('\n');
+    if (!table || column % 7 != 0) {
+        putchar('\n');
+    }
+}
+
+/* `kill -l WHAT`: a number's name, a name's number. A status that a shell gave for a
+ * command that a signal ended is that signal's (POSIX). */
+static bool smallclueKillConvert(const char *what) {
+    char buf[16];
+    char *end = NULL;
+    if (isdigit((unsigned char)what[0])) {
+        long number = strtol(what, &end, 10);
+        if (*end == '\0' && number > 128 && number < 256) {
+            number -= 128;
+        }
+        const char *name = *end == '\0' && number > 0 && number < 256 ? smallclueSignalName((int)number, buf, sizeof(buf)) : NULL;
+        if (name) {
+            puts(name);
+            return true;
+        }
+    } else {
+        int signo = 0;
+        if (smallclueParseSignal(what, &signo)) {
+            printf("%d\n", gnuSignalNumber(signo));
+            return true;
+        }
+    }
+    fprintf(stderr, "kill: unknown signal name %s\n", what);
+    return false;
 }
 
 static int smallclueKillCommandOriginal(int argc, char **argv) {
@@ -6252,16 +6372,37 @@ static int smallclueKillCommandOriginal(int argc, char **argv) {
     }
     int signo = SIGTERM;
     int idx = 1;
-    if (idx < argc && argv[idx][0] == '-') {
+    if (strcmp(argv[idx], "--") == 0) {
+        idx++;
+    } else if (argv[idx][0] == '-') {
         const char *spec = argv[idx] + 1;
-        if (strcmp(spec, "l") == 0 || strcmp(spec, "L") == 0) {
-            smallclueKillListSignals();
+        if (strcmp(spec, "L") == 0 || strcmp(spec, "-table") == 0) {
+            smallclueKillListSignals(true);
             return 0;
+        }
+        if (strncmp(spec, "-list=", 6) == 0) {
+            return smallclueKillConvert(spec + 6) ? 0 : 1;
+        }
+        if (strcmp(spec, "l") == 0 || strcmp(spec, "-list") == 0) {
+            int bad = 0;
+            if (idx + 1 >= argc) {
+                smallclueKillListSignals(false);
+            }
+            while (++idx < argc) {
+                bad |= !smallclueKillConvert(argv[idx]);
+            }
+            return bad;
         }
         /* POSIX spells the signal as a separate argument: `kill -s TERM pid`.
          * Without this the 's' was parsed as the signal name itself and the
          * command failed with "invalid signal 's'". */
-        if (strcmp(spec, "s") == 0) {
+        if (strncmp(spec, "-signal=", 8) == 0) {
+            if (!smallclueParseSignal(spec + 8, &signo)) {
+                fprintf(stderr, "kill: invalid signal '%s'\n", spec + 8);
+                return 1;
+            }
+            idx++;
+        } else if (strcmp(spec, "s") == 0 || strcmp(spec, "n") == 0 || strcmp(spec, "-signal") == 0) {
             if (idx + 1 >= argc || !smallclueParseSignal(argv[idx + 1], &signo)) {
                 fprintf(stderr, "kill: invalid signal '%s'\n",
                         (idx + 1 < argc) ? argv[idx + 1] : "");
@@ -6272,6 +6413,9 @@ static int smallclueKillCommandOriginal(int argc, char **argv) {
             fprintf(stderr, "kill: invalid signal '%s'\n", spec);
             return 1;
         } else {
+            idx++;
+        }
+        if (idx < argc && strcmp(argv[idx], "--") == 0) {
             idx++;
         }
     }
@@ -6285,9 +6429,11 @@ static int smallclueKillCommandOriginal(int argc, char **argv) {
         errno = 0;
         const char *arg = argv[idx];
         long pid_val = -1;
+        bool is_job = false;
 
 #if defined(PSCAL_TARGET_IOS)
         if (arg && arg[0] == '%') {
+            is_job = true;
             const char *p = arg + 1;
             while (isspace((unsigned char)*p)) {
                 ++p;
@@ -6346,11 +6492,18 @@ static int smallclueKillCommandOriginal(int argc, char **argv) {
         }
 #endif
 
-        if (pid_val < 0) {
+        /* 0 is the caller's own process group, -1 everybody, and below that a group. */
+        if (!is_job) {
             pid_val = strtol(arg, &end, 10);
         }
 
-        if (errno != 0 || !end || *end != '\0' || pid_val <= 0) {
+#if defined(PSCAL_TARGET_IOS)
+        const bool one_only = true; /* (the shim knows processes, not groups) */
+#else
+        const bool one_only = is_job;
+#endif
+        if (errno != 0 || !end || end == arg || *end != '\0' || (one_only && pid_val <= 0) ||
+            pid_val != (long)(pid_t)pid_val) {
             fprintf(stderr, "kill: invalid pid '%s'\n", arg ? arg : "");
             status = 1;
             continue;
@@ -6556,11 +6709,11 @@ static void smallclueTimeoutTell(const SmallclueTimeoutOptions *options, int sig
     if (!options->verbose) {
         return;
     }
-    for (size_t i = 0; i < sizeof(kSignalNames) / sizeof(kSignalNames[0]); ++i) {
-        if (kSignalNames[i].value == sig) {
-            fprintf(stderr, "timeout: sending signal %s to command '%s'\n", kSignalNames[i].name, command);
-            return;
-        }
+    char buf[16];
+    const char *name = smallclueSignalName(gnuSignalNumber(sig), buf, sizeof(buf));
+    if (name) {
+        fprintf(stderr, "timeout: sending signal %s to command '%s'\n", name, command);
+        return;
     }
     fprintf(stderr, "timeout: sending signal %d to command '%s'\n", gnuSignalNumber(sig), command);
 }

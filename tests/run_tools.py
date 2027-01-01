@@ -26,8 +26,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TIMEOUT = float(os.environ.get("TOOLS_TEST_TIMEOUT") or 20)
-TOOLS = """arch base64 cksum cmp column comm diff expand factor groups hexdump id join ls md5sum mktemp nice nproc od paste patch
-sha1sum sha224sum sha256sum sha384sum sha512sum shuf sort strings sync truncate tsort unexpand uuidgen xxd""".split()
+TOOLS = """arch base64 cksum cmp column comm diff expand factor find groups hexdump id join kill ls md5sum mktemp nice nproc od paste patch
+sha1sum sha224sum sha256sum sha384sum sha512sum shuf sort strings sync touch truncate tsort unexpand uuidgen xxd""".split()
 
 
 class Script:
