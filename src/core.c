@@ -5072,6 +5072,50 @@ static int smallcluePsCommand(int argc, char **argv) {
 #endif
 }
 
+static size_t markdownUtf8Char(const unsigned char *s, size_t len, int *width);
+
+/* One line of top as the screen can show it, without its newline; returns the
+ * new length. Cut to cols columns, the last one a '+' so that a cut command is
+ * not taken for a whole one: a line that wraps takes two rows, and enough of
+ * them push the busiest processes off the top. cols <= 0 (a pipe, a file)
+ * cuts nothing. A command line is whatever its program left there, so control
+ * characters become blanks, and blanks at the end go. */
+static size_t smallclueTopFitLine(char *line, int cols) {
+    size_t len = strlen(line);
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)line[i];
+        if (c < 0x20 || c == 0x7f) {
+            line[i] = ' ';
+        } else if (c == 0xC2 && ((unsigned char)line[i + 1] & 0xE0) == 0x80) {
+            line[i] = line[i + 1] = ' '; /* U+0080 to U+009F */
+        }
+    }
+    while (len > 0 && line[len - 1] == ' ') {
+        len--;
+    }
+    line[len] = '\0';
+    if (cols <= 0) {
+        return len;
+    }
+    size_t pos = 0, mark = 0; /* mark: where a '+' would still fit */
+    int used = 0;
+    while (pos < len) {
+        int w;
+        size_t n = markdownUtf8Char((const unsigned char *)line + pos, len - pos, &w);
+        if (used + w > cols) {
+            line[mark] = '+';
+            line[mark + 1] = '\0';
+            return mark + 1;
+        }
+        pos += n;
+        used += w;
+        if (used < cols) {
+            mark = pos;
+        }
+    }
+    return len;
+}
+
 /* Keyboard handling for the full-screen top.
  *
  * Keys do not come from STDIN_FILENO. In the app an applet's stdin belongs to
@@ -5463,6 +5507,11 @@ static int smallclueTopCommand(int argc, char **argv) {
         }
         size_t snapshot_count = snapshots ? vprocSnapshot(snapshots, snapshot_cap) : 0;
 
+        int screen_cols = -1; /* not a screen: lines stay whole */
+        if (fullscreen) {
+            smallclueGetTerminalSize(NULL, &screen_cols);
+        }
+
         /* Clear and render. */
         if (fullscreen) {
             fputs("\x1b[2J\x1b[H", stdout);
@@ -5512,6 +5561,7 @@ static int smallclueTopCommand(int argc, char **argv) {
             int raw_len = snprintf(raw_header, sizeof(raw_header), "%6s %6s %6s %6s %-3s %-8s %-10s %6s %6s %s", "PID", "PPID", "PGID", "SID", "FG", "PTY", "STATE", "UTIME", "STIME", "CMD");
             int cols = pscalRuntimeDetectWindowCols();
             if (cols <= 0) cols = 80;
+            raw_len = (int)smallclueTopFitLine(raw_header, cols);
             int pad = cols - raw_len;
             if (pad < 0) pad = 0;
             /* Use a dynamically allocated buffer to safely fit terminal padding */
@@ -5583,11 +5633,13 @@ static int smallclueTopCommand(int argc, char **argv) {
                     vprocFormatCpuTimes(snap->rusage_utime, snap->rusage_stime, &ut_s, &st_s);
                     char line[320];
                     int n = snprintf(line, sizeof(line),
-                                     "%6d %6d %6d %6d %-3s %-8s %-10s %6.1f %6.1f %s%s\n",
+                                     "%6d %6d %6d %6d %-3s %-8s %-10s %6.1f %6.1f %s%s",
                                      snap->pid, snap->parent_pid, snap->pgid, snap->sid,
                                      fg ? "fg" : "", pty_label, state, ut_s, st_s, indent, cmd);
                     if (n > 0) {
-                        (void)gnuWriteAll(STDOUT_FILENO, line, (size_t)n);
+                        size_t len = smallclueTopFitLine(line, screen_cols);
+                        line[len] = '\n';
+                        (void)gnuWriteAll(STDOUT_FILENO, line, len + 1);
                     }
                 }
                 free(rows);
@@ -5617,11 +5669,13 @@ static int smallclueTopCommand(int argc, char **argv) {
                 vprocFormatCpuTimes(snap->rusage_utime, snap->rusage_stime, &ut_s, &st_s);
                 char line[320];
                 int n = snprintf(line, sizeof(line),
-                                 "%6d %6d %6d %6d %-3s %-8s %-10s %6.1f %6.1f %s\n",
+                                 "%6d %6d %6d %6d %-3s %-8s %-10s %6.1f %6.1f %s",
                                  snap->pid, snap->parent_pid, snap->pgid, snap->sid,
                                  fg ? "fg" : "", pty_label, state, ut_s, st_s, cmd);
                 if (n > 0) {
-                    (void)gnuWriteAll(STDOUT_FILENO, line, (size_t)n);
+                    size_t len = smallclueTopFitLine(line, screen_cols);
+                    line[len] = '\n';
+                    (void)gnuWriteAll(STDOUT_FILENO, line, len + 1);
                 }
             }
         }
@@ -6007,24 +6061,39 @@ static int smallclueTopCommand(int argc, char **argv) {
             putchar('\n');
         }
 
+        int rows = -1, cols = -1; /* not a screen: every process, lines whole */
+        if (!batch && isatty(STDOUT_FILENO)) {
+            smallclueGetTerminalSize(&rows, &cols);
+        }
+
+        char line[1200]; /* room for the longest command collected */
         double load[3] = {0, 0, 0};
         bool haveLoad = smallclueTopReadLoadAvg(load);
         if (haveLoad) {
-            printf("Tasks: %zu total   load average: %.2f, %.2f, %.2f\n", count, load[0], load[1], load[2]);
+            snprintf(line, sizeof(line), "Tasks: %zu total   load average: %.2f, %.2f, %.2f", count, load[0], load[1], load[2]);
         } else {
-            printf("Tasks: %zu total\n", count);
+            snprintf(line, sizeof(line), "Tasks: %zu total", count);
         }
-        printf("Cpu(s): %.1f%% used, %.1f%% idle\n", aggregate_cpu_pct, 100.0 - aggregate_cpu_pct);
+        (void)smallclueTopFitLine(line, cols);
+        puts(line);
+        snprintf(line, sizeof(line), "Cpu(s): %.1f%% used, %.1f%% idle", aggregate_cpu_pct, 100.0 - aggregate_cpu_pct);
+        (void)smallclueTopFitLine(line, cols);
+        puts(line);
         if (haveMem) {
-            printf("Mem: %zuK total, %zuK used, %zuK free\n", mem_total_kb,
-                   mem_used_kb, mem_total_kb > mem_used_kb ? mem_total_kb - mem_used_kb : 0);
+            snprintf(line, sizeof(line), "Mem: %zuK total, %zuK used, %zuK free", mem_total_kb,
+                     mem_used_kb, mem_total_kb > mem_used_kb ? mem_total_kb - mem_used_kb : 0);
+            (void)smallclueTopFitLine(line, cols);
+            puts(line);
         }
         if (smallclueColourWanted()) {
             fputs("\n\033[7m", stdout);
-            int raw_len = printf("  %5s %5s %-8s %s %7s %6s %s", "PID", "PPID", "USER", "S", "%CPU", "%MEM", "COMMAND");
-            int cols = pscalRuntimeDetectWindowCols();
-            if (cols <= 0) cols = 80;
-            int pad = cols - raw_len;
+            int width = pscalRuntimeDetectWindowCols();
+            if (width <= 0) width = 80;
+            char head[96];
+            snprintf(head, sizeof(head), "  %5s %5s %-8s %s %7s %6s %s", "PID", "PPID", "USER", "S", "%CPU", "%MEM", "COMMAND");
+            int raw_len = (int)smallclueTopFitLine(head, width);
+            fputs(head, stdout);
+            int pad = width - raw_len;
             if (pad < 0) pad = 0;
             if (pad > 0) printf("%*s", pad, "");
             fputs("\033[0m\n", stdout);
@@ -6032,10 +6101,6 @@ static int smallclueTopCommand(int argc, char **argv) {
             printf("\n  %5s %5s %-8s %s %7s %6s %s\n", "PID", "PPID", "USER", "S", "%CPU", "%MEM", "COMMAND");
         }
 
-        int rows = -1, cols = -1;
-        if (!batch && isatty(STDOUT_FILENO)) {
-            smallclueGetTerminalSize(&rows, &cols);
-        }
         size_t visible = count;
         if (rows > 6) {
             size_t cap = (size_t)(rows - 6);
@@ -6049,9 +6114,11 @@ static int smallclueTopCommand(int argc, char **argv) {
             } else {
                 snprintf(user_buf, sizeof(user_buf), "%d", (int)entries[i].uid);
             }
-            printf("  %5d %5d %-8s %c %7.1f %6.1f %s\n",
-                   entries[i].pid, entries[i].ppid, user_buf, entries[i].state,
-                   entries[i].cpu_percent, entries[i].mem_percent, entries[i].command);
+            snprintf(line, sizeof(line), "  %5d %5d %-8s %c %7.1f %6.1f %s",
+                     entries[i].pid, entries[i].ppid, user_buf, entries[i].state,
+                     entries[i].cpu_percent, entries[i].mem_percent, entries[i].command);
+            (void)smallclueTopFitLine(line, cols);
+            puts(line);
         }
         fflush(stdout);
 
