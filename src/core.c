@@ -6500,12 +6500,7 @@ static int smallclueKillCommandOriginal(int argc, char **argv) {
             pid_val = strtol(arg, &end, 10);
         }
 
-#if defined(PSCAL_TARGET_IOS)
-        const bool one_only = true; /* (the shim knows processes, not groups) */
-#else
-        const bool one_only = is_job;
-#endif
-        if (errno != 0 || !end || end == arg || *end != '\0' || (one_only && pid_val <= 0) ||
+        if (errno != 0 || !end || end == arg || *end != '\0' || (is_job && pid_val <= 0) ||
             pid_val != (long)(pid_t)pid_val) {
             fprintf(stderr, "kill: invalid pid '%s'\n", arg ? arg : "");
             status = 1;
@@ -18883,7 +18878,7 @@ static int smallclueCurlCommand(int argc, char **argv) {
     SmallclueCurlWords args = {0}, made = {0}, urls = {0}, outputs = {0};
     int configEnd = 0, configCount = 0;
     /* Stands in `outputs` for -O. */
-    static char remoteName[] = "";
+    char remoteName[] = ""; /* only its address counts */
     bool remoteNameAll = false, createDirs = false;
     const char *outputDir = NULL;
     const char *method = NULL;

@@ -1356,6 +1356,9 @@ $ exec 2>/dev/null; (sleep 9 & sleep 9; true) & p=$!; env kill -TERM -- $p; echo
 | 0
 | 143
 | 0
+$ trap '' TERM; env kill -TERM -- -$$; echo $?; env kill -s 0 -- -$$; echo $?
+| 0
+| 0
 $ exec 2>/dev/null; sleep 9 & p=$!; env kill --signal=KILL $p; echo $?; wait $p; echo $?
 | 0
 | 137
